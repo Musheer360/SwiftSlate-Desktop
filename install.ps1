@@ -1,4 +1,4 @@
-# SwiftSlate Desktop
+﻿# SwiftSlate Desktop
 # https://github.com/Musheer360/SwiftSlate-Desktop
 # irm https://raw.githubusercontent.com/Musheer360/SwiftSlate-Desktop/master/install.ps1 | iex
 # (CDN mirror: irm https://cdn.jsdelivr.net/gh/Musheer360/SwiftSlate-Desktop@master/install.ps1 | iex)
@@ -24,7 +24,7 @@ $pyTag = (($pythonVersion -split '\.')[0] + ($pythonVersion -split '\.')[1])
 # verified at install time and by CI (URL reachability); bump it whenever $pythonVersion
 # changes. Recompute with: sha256sum <file>  (or `Get-FileHash -Algorithm SHA256` on Windows)
 $hashes = @{
-    "SwiftSlate.pyw" = "D47DB6D68F2C78E8A156339D554BD848571843627ECE756717E350E9D4DEAE30"
+    "SwiftSlate.pyw" = "D0E553DEF4BCCB5E2E512D6CB0ED7922E73080E071A32AD03F62B5A683F0DAF8"
     "commands.json"  = "CE38B3C4B48B56BA40B8BD23C58AE873C3B29D78BD8319FA96CEBB923A478E9A"
     "python.zip"     = "D1F04D990AEE1253D8569E8E5104E30FA9F5FA830899F14843448872D936A2CF"
 }
@@ -40,6 +40,15 @@ try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 }
 
+# --- Compute uppercase SHA-256 hex via .NET (immune to PS7/PS5.1 PSModulePath shadowing of Get-FileHash) ---
+function Get-Sha256 {
+    param([string]$Path)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $fs = [IO.File]::OpenRead($Path)
+    try { return ([BitConverter]::ToString($sha.ComputeHash($fs)) -replace '-', '') }
+    finally { $fs.Dispose(); $sha.Dispose() }
+}
+
 # --- Download a file (GitHub raw first, jsDelivr fallback), verifying its SHA-256 ---
 function Get-File {
     param([string]$Name, [string]$OutFile)
@@ -47,7 +56,7 @@ function Get-File {
     foreach ($url in $urls) {
         try {
             Invoke-WebRequest -Uri $url -OutFile $OutFile -UseBasicParsing -TimeoutSec 30
-            $actual = (Get-FileHash -Path $OutFile -Algorithm SHA256).Hash
+            $actual = Get-Sha256 $OutFile
             if ($actual -ieq $hashes[$Name]) { return }
             Write-Host "  [BAD HASH] $url (expected $($hashes[$Name]), got $actual)" -ForegroundColor DarkGray
         } catch {
@@ -124,12 +133,26 @@ function Get-LiveModels {
     if ([string]::IsNullOrWhiteSpace($ApiKey)) { return @() }
     try {
         if ($Provider -eq "gemini") {
-            $resp = Invoke-RestMethod -Uri "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000" `
-                -Headers @{ "x-goog-api-key" = $ApiKey } -Method Get -TimeoutSec 15
-            if (-not $resp.models) { return @() }
-            return @($resp.models | Where-Object {
-                    -not $_.supportedGenerationMethods -or ($_.supportedGenerationMethods -contains "generateContent")
-                } | ForEach-Object { ($_.name -replace '^models/', '') } | Where-Object { $_ } | Select-Object -Unique)
+            $collected = @()
+            $pageToken = ""
+            for ($page = 0; $page -lt 3; $page++) {
+                $suffix = if ($pageToken) { "&pageToken=$([Uri]::EscapeDataString($pageToken))" } else { "" }
+                $resp = Invoke-RestMethod -Uri "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000$suffix" `
+                    -Headers @{ "x-goog-api-key" = $ApiKey } -Method Get -TimeoutSec 15
+                if (-not $resp.models) { break }
+                $collected += @($resp.models | Where-Object {
+                        $hasMethods = ($null -ne $_.supportedGenerationMethods)
+                        $hasActions = ($null -ne $_.supportedActions)
+                        if ($hasMethods -or $hasActions) {
+                            ($_.supportedGenerationMethods -contains "generateContent") -or ($_.supportedActions -contains "generateContent")
+                        } else {
+                            $true
+                        }
+                    } | ForEach-Object { ($_.name -replace '^models/', '') } | Where-Object { $_ })
+                $pageToken = [string]$resp.nextPageToken
+                if ([string]::IsNullOrWhiteSpace($pageToken)) { break }
+            }
+            return @($collected | Select-Object -Unique)
         } elseif ($Provider -eq "groq") {
             $resp = Invoke-RestMethod -Uri "https://api.groq.com/openai/v1/models" `
                 -Headers @{ "Authorization" = "Bearer $ApiKey" } -Method Get -TimeoutSec 15
@@ -148,13 +171,16 @@ function Get-LiveModels {
 # --- Smoke test: does the runtime actually execute? ---
 function Test-Runtime {
     param([string]$PythonExe)
+    $prevEap = $ErrorActionPreference
     try {
+        $ErrorActionPreference = "Continue"
         & $PythonExe -c "import sys" 2>$null | Out-Null
         return ($LASTEXITCODE -eq 0)
     } catch {
-        # A corrupt python.exe fails to start (terminating error under EAP=Stop) —
-        # treat that as a failed smoke test, never as an installer crash.
+        # A corrupt python.exe fails to start — treat as a failed smoke test, never a crash.
         return $false
+    } finally {
+        $ErrorActionPreference = $prevEap
     }
 }
 
@@ -171,22 +197,45 @@ function Get-Pythonw {
         return $pywExe
     }
 
-    # 2) System Python 3.10+ with pythonw.exe
-    $sysPython = Get-Command python -EA SilentlyContinue
-    if ($sysPython) {
-        $ver = & python --version 2>&1
-        if ($ver -match "Python 3\.(\d+)" -and [int]$Matches[1] -ge 10) {
-            $pythonw = Join-Path (Split-Path $sysPython.Source) "pythonw.exe"
-            if (Test-Path $pythonw) { return $pythonw }
+    # 2) System Python 3.10+ with pythonw.exe (skip Windows Store aliases and temporary virtualenvs)
+    $sysPythons = @(Get-Command python -All -CommandType Application -EA SilentlyContinue)
+    foreach ($sysPython in $sysPythons) {
+        $src = $sysPython.Source
+        if (-not $src -or $src -like "*\WindowsApps\*") { continue }
+        # Skip active virtualenvs (<venv>\Scripts\python.exe has <venv>\pyvenv.cfg) so the
+        # Startup shortcut never points at a transient project environment.
+        $pyDir = Split-Path $src
+        $parentDir = Split-Path $pyDir
+        if ($parentDir -and (Test-Path (Join-Path $parentDir "pyvenv.cfg"))) { continue }
+        $pythonw = Join-Path $pyDir "pythonw.exe"
+        if (-not (Test-Path $pythonw)) { continue }
+
+        $prevEap = $ErrorActionPreference
+        $ver = ""
+        $exitCode = 1
+        try {
+            # Temporarily relax EAP: on PowerShell 5.1, redirecting stderr (2>&1) while
+            # EAP=Stop turns any stderr output (e.g. Store stubs or broken shims) into a
+            # terminating RemoteException before we can fall back to the portable runtime.
+            $ErrorActionPreference = "Continue"
+            $ver = (& $src --version 2>&1) -join " "
+            $exitCode = $LASTEXITCODE
+        } catch {
+            continue
+        } finally {
+            $ErrorActionPreference = $prevEap
+        }
+        if ($exitCode -eq 0 -and $ver -match "Python 3\.(\d+)" -and [int]$Matches[1] -ge 10) {
+            if (Test-Runtime $src) { return $pythonw }
         }
     }
 
     # 3) Download the portable runtime from python.org
     Write-Host "  Downloading Python runtime..." -ForegroundColor DarkGray
-    $zipPath = Join-Path $env:TEMP "python-embed.zip"
+    $zipPath = Join-Path $env:TEMP ("swiftslate-python-embed-" + [guid]::NewGuid().ToString("N") + ".zip")
     try {
         Invoke-WebRequest -Uri $pythonZipUrl -OutFile $zipPath -UseBasicParsing -TimeoutSec 300
-        $actual = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash
+        $actual = Get-Sha256 $zipPath
         if ($actual -ine $hashes["python.zip"]) {
             throw "integrity check failed (expected $($hashes['python.zip']), got $actual)"
         }
@@ -194,7 +243,8 @@ function Get-Pythonw {
         # never destroy a previously-working runtime.
         $newDir = Join-Path $installDir "runtime.new"
         Remove-Item $newDir -Recurse -Force -EA SilentlyContinue
-        Expand-Archive -Path $zipPath -DestinationPath $newDir
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $newDir)
         $missing = $required | Where-Object { -not (Test-Path (Join-Path $newDir $_)) }
         if ($missing -or -not (Test-Runtime (Join-Path $newDir "python.exe"))) {
             Remove-Item $newDir -Recurse -Force -EA SilentlyContinue
@@ -203,8 +253,9 @@ function Get-Pythonw {
         Remove-Item $runtimeDir -Recurse -Force -EA SilentlyContinue
         Move-Item $newDir $runtimeDir
     } catch {
-        Remove-Item $zipPath -Force -EA SilentlyContinue
         throw "Could not download the Python runtime from python.org ($($_.Exception.Message)). Check your internet connection or proxy and try again, or install Python 3.10+ from https://python.org/downloads - the installer will detect it."
+    } finally {
+        Remove-Item $zipPath -Force -EA SilentlyContinue
     }
     Write-Host "  Python runtime ready." -ForegroundColor DarkGray
     return $pywExe
@@ -315,9 +366,13 @@ try {
 
     # --- App files: download to temp, verify, then move into place ---
     Write-Host "  Downloading..." -ForegroundColor DarkGray
-    $tempPyw = Join-Path $env:TEMP "swiftslate-download.tmp"
-    Get-File "SwiftSlate.pyw" $tempPyw
-    Move-Item -Path $tempPyw -Destination (Join-Path $installDir "SwiftSlate.pyw") -Force
+    $tempPyw = Join-Path $env:TEMP ("swiftslate-download-" + [guid]::NewGuid().ToString("N") + ".tmp")
+    try {
+        Get-File "SwiftSlate.pyw" $tempPyw
+        Move-Item -Path $tempPyw -Destination (Join-Path $installDir "SwiftSlate.pyw") -Force
+    } finally {
+        Remove-Item $tempPyw -Force -EA SilentlyContinue
+    }
 
     # commands.json: only on fresh install, to preserve user customizations; non-fatal
     $commandsPath = Join-Path $installDir "commands.json"
@@ -346,8 +401,14 @@ try {
             Write-Host ""
             Write-Host "  Key: https://console.groq.com/keys" -ForegroundColor Yellow
             Write-Host ""
-            $cfg.api_keys = @(Read-SecureKey "  API Key")
-            $cfg.model = Select-Model "groq" $cfg.api_keys[0]
+            $key = Read-SecureKey "  API Key"
+            if ([string]::IsNullOrWhiteSpace($key)) {
+                Write-Host "  No API key." -ForegroundColor Red
+                Write-Host ""
+                return
+            }
+            $cfg.api_keys = @($key)
+            $cfg.model = Select-Model "groq" $key
         } elseif ($prov -eq "3") {
             $cfg.provider = "custom"
             Write-Host ""
@@ -364,14 +425,14 @@ try {
             Write-Host ""
             Write-Host "  Key: https://aistudio.google.com/api-keys" -ForegroundColor Yellow
             Write-Host ""
-            $cfg.api_keys = @(Read-SecureKey "  API Key")
-            $cfg.model = Select-Model "gemini" $cfg.api_keys[0]
-        }
-
-        if ([string]::IsNullOrWhiteSpace([string]$cfg.api_keys[0]) -and $cfg.provider -ne "custom") {
-            Write-Host "  No API key." -ForegroundColor Red
-            Write-Host ""
-            return
+            $key = Read-SecureKey "  API Key"
+            if ([string]::IsNullOrWhiteSpace($key)) {
+                Write-Host "  No API key." -ForegroundColor Red
+                Write-Host ""
+                return
+            }
+            $cfg.api_keys = @($key)
+            $cfg.model = Select-Model "gemini" $key
         }
 
         # --- Spinner & timing ---
@@ -437,7 +498,7 @@ try {
 } catch {
     Write-Host ""
     Write-Host "  Installer failed: $($_.Exception.Message)" -ForegroundColor Red
-    if ($_ -is [System.IO.IOException]) {
+    if ($_.Exception -is [System.IO.IOException]) {
         Write-Host "  If a file is in use, close SwiftSlate from the tray icon and run the installer again." -ForegroundColor DarkGray
     }
     Write-Host ""

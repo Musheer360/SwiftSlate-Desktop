@@ -9,7 +9,9 @@ cd "$repo_root"
 
 updated=0
 for f in SwiftSlate.pyw commands.json; do
-  actual=$(sha256sum "$f" | awk '{print toupper($1)}')
+  # Always hash LF-normalized bytes (matching GitHub raw & Linux CI), even on Windows
+  # checkouts where core.autocrlf=true would otherwise produce a CRLF working-tree hash.
+  actual=$(tr -d '\r' < "$f" | sha256sum | awk '{print toupper($1)}')
   pinned=$(grep -oP "\"$f\"\s*=\s*\"\K[0-9A-F]{64}" install.ps1 | head -1 || true)
   if [ -z "$pinned" ] || [ "$actual" != "$pinned" ]; then
     if [ -n "$pinned" ]; then

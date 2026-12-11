@@ -6,7 +6,6 @@ https://github.com/Musheer360/SwiftSlate-Desktop
 
 import collections
 import ctypes
-import ctypes.wintypes as wt
 import json
 import math
 import os
@@ -21,11 +20,18 @@ import urllib.request
 import urllib.error
 import urllib.parse
 
+if sys.platform == "win32":
+    import ctypes.wintypes as wt
+else:
+    wt = None
+
 # --- Win32 constants ---
+WM_NULL = 0x0000
 WM_INPUT = 0x00FF
 WM_DESTROY = 0x0002
 WM_KEYDOWN = 0x0100
 WM_SYSKEYDOWN = 0x0104
+WM_CONTEXTMENU = 0x007B
 RIDEV_INPUTSINK = 0x00000100
 RID_INPUT = 0x10000003
 RIM_TYPEKEYBOARD = 1
@@ -57,165 +63,225 @@ TPM_RIGHTBUTTON = 0x0002
 MF_STRING = 0x0000
 MENU_ID_EXIT = 1002
 
+# File watcher / wait constants
+FILE_NOTIFY_CHANGE_FILE_NAME = 0x00000001
+FILE_NOTIFY_CHANGE_LAST_WRITE = 0x00000010
+WAIT_OBJECT_0 = 0x00000000
+WAIT_TIMEOUT = 0x00000102
+WAIT_FAILED = 0xFFFFFFFF
+INFINITE = 0xFFFFFFFF
+
 # --- Win32 API ---
-user32 = ctypes.windll.user32
-kernel32 = ctypes.windll.kernel32
-shell32 = ctypes.windll.shell32
+if sys.platform == "win32":
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+    shell32 = ctypes.windll.shell32
 
-# Pointer-sized types for 64-bit correctness
-LRESULT = wt.LPARAM  # LRESULT is pointer-sized (8 bytes on x64)
-ULONG_PTR = wt.WPARAM  # ULONG_PTR is pointer-sized
+    # Pointer-sized types for 64-bit correctness
+    LRESULT = wt.LPARAM  # LRESULT is pointer-sized (8 bytes on x64)
+    ULONG_PTR = wt.WPARAM  # ULONG_PTR is pointer-sized
 
-# Properly declare Win32 function signatures for 64-bit correctness
-# -- Clipboard --
-user32.OpenClipboard.argtypes = [wt.HWND]
-user32.OpenClipboard.restype = wt.BOOL
-user32.CloseClipboard.argtypes = []
-user32.CloseClipboard.restype = wt.BOOL
-user32.EmptyClipboard.argtypes = []
-user32.EmptyClipboard.restype = wt.BOOL
-user32.GetClipboardData.argtypes = [wt.UINT]
-user32.GetClipboardData.restype = wt.HANDLE
-user32.SetClipboardData.argtypes = [wt.UINT, wt.HANDLE]
-user32.SetClipboardData.restype = wt.HANDLE
-user32.RegisterClipboardFormatW.argtypes = [wt.LPCWSTR]
-user32.RegisterClipboardFormatW.restype = wt.UINT
-user32.GetClipboardSequenceNumber.argtypes = []
-user32.GetClipboardSequenceNumber.restype = wt.DWORD
-user32.GetClipboardOwner.argtypes = []
-user32.GetClipboardOwner.restype = wt.HWND
-# -- Memory --
-kernel32.GlobalAlloc.argtypes = [wt.UINT, ctypes.c_size_t]
-kernel32.GlobalAlloc.restype = wt.HANDLE
-kernel32.GlobalLock.argtypes = [wt.HANDLE]
-kernel32.GlobalLock.restype = ctypes.c_void_p
-kernel32.GlobalUnlock.argtypes = [wt.HANDLE]
-kernel32.GlobalUnlock.restype = wt.BOOL
-kernel32.GlobalFree.argtypes = [wt.HANDLE]
-kernel32.GlobalFree.restype = wt.HANDLE
-kernel32.GlobalSize.argtypes = [wt.HANDLE]
-kernel32.GlobalSize.restype = ctypes.c_size_t
-user32.EnumClipboardFormats.argtypes = [wt.UINT]
-user32.EnumClipboardFormats.restype = wt.UINT
-user32.SetForegroundWindow.argtypes = [wt.HWND]
-user32.SetForegroundWindow.restype = wt.BOOL
-user32.GetCursorPos.argtypes = [ctypes.POINTER(wt.POINT)]
-user32.GetCursorPos.restype = wt.BOOL
-user32.CreatePopupMenu.restype = wt.HANDLE
-user32.AppendMenuW.argtypes = [wt.HANDLE, wt.UINT, ULONG_PTR, wt.LPCWSTR]
-user32.AppendMenuW.restype = wt.BOOL
-user32.TrackPopupMenu.argtypes = [wt.HANDLE, wt.UINT, ctypes.c_int, ctypes.c_int,
-                                  ctypes.c_int, wt.HWND, wt.LPVOID]
-user32.TrackPopupMenu.restype = wt.UINT
-user32.DestroyMenu.argtypes = [wt.HANDLE]
-user32.DestroyMenu.restype = wt.BOOL
-user32.DestroyWindow.argtypes = [wt.HWND]
-user32.DestroyWindow.restype = wt.BOOL
-# -- Window --
-user32.CreateWindowExW.argtypes = [wt.DWORD, wt.LPCWSTR, wt.LPCWSTR, wt.DWORD,
-                                   ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
-                                   wt.HWND, wt.HMENU, wt.HINSTANCE, wt.LPVOID]
-user32.CreateWindowExW.restype = wt.HWND
-user32.DefWindowProcW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
-user32.DefWindowProcW.restype = LRESULT
-user32.RegisterClassExW.argtypes = [ctypes.c_void_p]
-user32.RegisterClassExW.restype = wt.ATOM
-user32.GetMessageW.argtypes = [ctypes.POINTER(wt.MSG), wt.HWND, wt.UINT, wt.UINT]
-user32.GetMessageW.restype = wt.BOOL
-user32.TranslateMessage.argtypes = [ctypes.POINTER(wt.MSG)]
-user32.TranslateMessage.restype = wt.BOOL
-user32.DispatchMessageW.argtypes = [ctypes.POINTER(wt.MSG)]
-user32.DispatchMessageW.restype = LRESULT
-user32.PostQuitMessage.argtypes = [ctypes.c_int]
-user32.PostQuitMessage.restype = None
-# -- Input --
-user32.GetForegroundWindow.argtypes = []
-user32.GetForegroundWindow.restype = wt.HWND
-user32.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
-user32.GetWindowThreadProcessId.restype = wt.DWORD
-kernel32.GetCurrentThreadId.argtypes = []
-kernel32.GetCurrentThreadId.restype = wt.DWORD
-user32.AttachThreadInput.argtypes = [wt.DWORD, wt.DWORD, wt.BOOL]
-user32.AttachThreadInput.restype = wt.BOOL
-user32.SendInput.argtypes = [wt.UINT, ctypes.c_void_p, ctypes.c_int]
-user32.SendInput.restype = wt.UINT
-user32.GetRawInputData.argtypes = [wt.HANDLE, wt.UINT, ctypes.c_void_p,
-                                   ctypes.POINTER(wt.UINT), wt.UINT]
-user32.GetRawInputData.restype = wt.UINT
-user32.RegisterRawInputDevices.argtypes = [ctypes.c_void_p, wt.UINT, wt.UINT]
-user32.RegisterRawInputDevices.restype = wt.BOOL
-# -- Keyboard --
-user32.GetKeyboardState.argtypes = [ctypes.POINTER(ctypes.c_ubyte)]
-user32.GetKeyboardState.restype = wt.BOOL
-user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
-user32.GetAsyncKeyState.restype = wt.SHORT
-user32.GetKeyboardLayout.argtypes = [wt.DWORD]
-user32.GetKeyboardLayout.restype = wt.HKL
-user32.ToUnicodeEx.argtypes = [wt.UINT, wt.UINT, ctypes.POINTER(ctypes.c_ubyte),
-                               wt.LPWSTR, ctypes.c_int, wt.UINT, wt.HKL]
-user32.ToUnicodeEx.restype = ctypes.c_int
-# -- Module --
-kernel32.GetModuleHandleW.argtypes = [wt.LPCWSTR]
-kernel32.GetModuleHandleW.restype = wt.HMODULE
-# -- Notifications (Shell32) --
-user32.LoadIconW.argtypes = [wt.HINSTANCE, wt.LPCWSTR]
-user32.LoadIconW.restype = wt.HICON
+    # Properly declare Win32 function signatures for 64-bit correctness
+    # -- Clipboard --
+    user32.OpenClipboard.argtypes = [wt.HWND]
+    user32.OpenClipboard.restype = wt.BOOL
+    user32.CloseClipboard.argtypes = []
+    user32.CloseClipboard.restype = wt.BOOL
+    user32.EmptyClipboard.argtypes = []
+    user32.EmptyClipboard.restype = wt.BOOL
+    user32.GetClipboardData.argtypes = [wt.UINT]
+    user32.GetClipboardData.restype = wt.HANDLE
+    user32.SetClipboardData.argtypes = [wt.UINT, wt.HANDLE]
+    user32.SetClipboardData.restype = wt.HANDLE
+    user32.RegisterClipboardFormatW.argtypes = [wt.LPCWSTR]
+    user32.RegisterClipboardFormatW.restype = wt.UINT
+    user32.GetClipboardSequenceNumber.argtypes = []
+    user32.GetClipboardSequenceNumber.restype = wt.DWORD
+    user32.GetClipboardOwner.argtypes = []
+    user32.GetClipboardOwner.restype = wt.HWND
+    # -- Memory --
+    kernel32.GlobalAlloc.argtypes = [wt.UINT, ctypes.c_size_t]
+    kernel32.GlobalAlloc.restype = wt.HANDLE
+    kernel32.GlobalLock.argtypes = [wt.HANDLE]
+    kernel32.GlobalLock.restype = ctypes.c_void_p
+    kernel32.GlobalUnlock.argtypes = [wt.HANDLE]
+    kernel32.GlobalUnlock.restype = wt.BOOL
+    kernel32.GlobalFree.argtypes = [wt.HANDLE]
+    kernel32.GlobalFree.restype = wt.HANDLE
+    kernel32.GlobalSize.argtypes = [wt.HANDLE]
+    kernel32.GlobalSize.restype = ctypes.c_size_t
+    user32.EnumClipboardFormats.argtypes = [wt.UINT]
+    user32.EnumClipboardFormats.restype = wt.UINT
+    user32.SetForegroundWindow.argtypes = [wt.HWND]
+    user32.SetForegroundWindow.restype = wt.BOOL
+    user32.GetCursorPos.argtypes = [ctypes.POINTER(wt.POINT)]
+    user32.GetCursorPos.restype = wt.BOOL
+    user32.CreatePopupMenu.restype = wt.HANDLE
+    user32.AppendMenuW.argtypes = [wt.HANDLE, wt.UINT, ULONG_PTR, wt.LPCWSTR]
+    user32.AppendMenuW.restype = wt.BOOL
+    user32.TrackPopupMenu.argtypes = [wt.HANDLE, wt.UINT, ctypes.c_int, ctypes.c_int,
+                                      ctypes.c_int, wt.HWND, wt.LPVOID]
+    user32.TrackPopupMenu.restype = wt.UINT
+    user32.DestroyMenu.argtypes = [wt.HANDLE]
+    user32.DestroyMenu.restype = wt.BOOL
+    user32.DestroyWindow.argtypes = [wt.HWND]
+    user32.DestroyWindow.restype = wt.BOOL
+    user32.PostMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+    user32.PostMessageW.restype = wt.BOOL
+    user32.RegisterWindowMessageW.argtypes = [wt.LPCWSTR]
+    user32.RegisterWindowMessageW.restype = wt.UINT
+    user32.MessageBoxW.argtypes = [wt.HWND, wt.LPCWSTR, wt.LPCWSTR, wt.UINT]
+    user32.MessageBoxW.restype = ctypes.c_int
+    # -- Window --
+    user32.CreateWindowExW.argtypes = [wt.DWORD, wt.LPCWSTR, wt.LPCWSTR, wt.DWORD,
+                                       ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                       wt.HWND, wt.HMENU, wt.HINSTANCE, wt.LPVOID]
+    user32.CreateWindowExW.restype = wt.HWND
+    user32.DefWindowProcW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+    user32.DefWindowProcW.restype = LRESULT
+    user32.RegisterClassExW.argtypes = [ctypes.c_void_p]
+    user32.RegisterClassExW.restype = wt.ATOM
+    user32.GetMessageW.argtypes = [ctypes.POINTER(wt.MSG), wt.HWND, wt.UINT, wt.UINT]
+    user32.GetMessageW.restype = wt.BOOL
+    user32.TranslateMessage.argtypes = [ctypes.POINTER(wt.MSG)]
+    user32.TranslateMessage.restype = wt.BOOL
+    user32.DispatchMessageW.argtypes = [ctypes.POINTER(wt.MSG)]
+    user32.DispatchMessageW.restype = LRESULT
+    user32.PostQuitMessage.argtypes = [ctypes.c_int]
+    user32.PostQuitMessage.restype = None
+    # -- Input --
+    user32.GetForegroundWindow.argtypes = []
+    user32.GetForegroundWindow.restype = wt.HWND
+    user32.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
+    user32.GetWindowThreadProcessId.restype = wt.DWORD
+    kernel32.GetCurrentThreadId.argtypes = []
+    kernel32.GetCurrentThreadId.restype = wt.DWORD
+    user32.AttachThreadInput.argtypes = [wt.DWORD, wt.DWORD, wt.BOOL]
+    user32.AttachThreadInput.restype = wt.BOOL
+    user32.SendInput.argtypes = [wt.UINT, ctypes.c_void_p, ctypes.c_int]
+    user32.SendInput.restype = wt.UINT
+    user32.GetRawInputData.argtypes = [wt.HANDLE, wt.UINT, ctypes.c_void_p,
+                                       ctypes.POINTER(wt.UINT), wt.UINT]
+    user32.GetRawInputData.restype = wt.UINT
+    user32.RegisterRawInputDevices.argtypes = [ctypes.c_void_p, wt.UINT, wt.UINT]
+    user32.RegisterRawInputDevices.restype = wt.BOOL
+    # -- Keyboard --
+    user32.GetKeyboardState.argtypes = [ctypes.POINTER(ctypes.c_ubyte)]
+    user32.GetKeyboardState.restype = wt.BOOL
+    user32.GetKeyState.argtypes = [ctypes.c_int]
+    user32.GetKeyState.restype = wt.SHORT
+    user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+    user32.GetAsyncKeyState.restype = wt.SHORT
+    user32.GetKeyboardLayout.argtypes = [wt.DWORD]
+    user32.GetKeyboardLayout.restype = wt.HKL
+    user32.ToUnicodeEx.argtypes = [wt.UINT, wt.UINT, ctypes.POINTER(ctypes.c_ubyte),
+                                   wt.LPWSTR, ctypes.c_int, wt.UINT, wt.HKL]
+    user32.ToUnicodeEx.restype = ctypes.c_int
+    # -- Module & Synchronization / Directory Watch --
+    kernel32.GetModuleHandleW.argtypes = [wt.LPCWSTR]
+    kernel32.GetModuleHandleW.restype = wt.HMODULE
+    kernel32.FindFirstChangeNotificationW.argtypes = [wt.LPCWSTR, wt.BOOL, wt.DWORD]
+    kernel32.FindFirstChangeNotificationW.restype = wt.HANDLE
+    kernel32.FindNextChangeNotification.argtypes = [wt.HANDLE]
+    kernel32.FindNextChangeNotification.restype = wt.BOOL
+    kernel32.FindCloseChangeNotification.argtypes = [wt.HANDLE]
+    kernel32.FindCloseChangeNotification.restype = wt.BOOL
+    kernel32.CreateEventW.argtypes = [wt.LPVOID, wt.BOOL, wt.BOOL, wt.LPCWSTR]
+    kernel32.CreateEventW.restype = wt.HANDLE
+    kernel32.SetEvent.argtypes = [wt.HANDLE]
+    kernel32.SetEvent.restype = wt.BOOL
+    kernel32.CloseHandle.argtypes = [wt.HANDLE]
+    kernel32.CloseHandle.restype = wt.BOOL
+    kernel32.WaitForMultipleObjects.argtypes = [wt.DWORD, ctypes.POINTER(wt.HANDLE), wt.BOOL, wt.DWORD]
+    kernel32.WaitForMultipleObjects.restype = wt.DWORD
+    INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+    # -- Notifications (Shell32) --
+    user32.LoadIconW.argtypes = [wt.HINSTANCE, wt.LPCWSTR]
+    user32.LoadIconW.restype = wt.HICON
 
-class GUID(ctypes.Structure):
-    _fields_ = [
-        ("Data1", wt.DWORD),
-        ("Data2", wt.WORD),
-        ("Data3", wt.WORD),
-        ("Data4", ctypes.c_ubyte * 8),
-    ]
+    class GUID(ctypes.Structure):
+        _fields_ = [
+            ("Data1", wt.DWORD),
+            ("Data2", wt.WORD),
+            ("Data3", wt.WORD),
+            ("Data4", ctypes.c_ubyte * 8),
+        ]
 
-class NOTIFYICONDATAW(ctypes.Structure):
-    _fields_ = [
-        ("cbSize", wt.DWORD),
-        ("hWnd", wt.HWND),
-        ("uID", wt.UINT),
-        ("uFlags", wt.UINT),
-        ("uCallbackMessage", wt.UINT),
-        ("hIcon", wt.HICON),
-        ("szTip", wt.WCHAR * 128),
-        ("dwState", wt.DWORD),
-        ("dwStateMask", wt.DWORD),
-        ("szInfo", wt.WCHAR * 256),
-        ("uVersion", wt.UINT),
-        ("szInfoTitle", wt.WCHAR * 64),
-        ("dwInfoFlags", wt.DWORD),
-        ("guidItem", GUID),
-        ("hBalloonIcon", wt.HICON),
-    ]
+    class NOTIFYICONDATAW(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wt.DWORD),
+            ("hWnd", wt.HWND),
+            ("uID", wt.UINT),
+            ("uFlags", wt.UINT),
+            ("uCallbackMessage", wt.UINT),
+            ("hIcon", wt.HICON),
+            ("szTip", wt.WCHAR * 128),
+            ("dwState", wt.DWORD),
+            ("dwStateMask", wt.DWORD),
+            ("szInfo", wt.WCHAR * 256),
+            ("uVersion", wt.UINT),
+            ("szInfoTitle", wt.WCHAR * 64),
+            ("dwInfoFlags", wt.DWORD),
+            ("guidItem", GUID),
+            ("hBalloonIcon", wt.HICON),
+        ]
 
-shell32.Shell_NotifyIconW.argtypes = [wt.DWORD, ctypes.POINTER(NOTIFYICONDATAW)]
-shell32.Shell_NotifyIconW.restype = wt.BOOL
+    shell32.Shell_NotifyIconW.argtypes = [wt.DWORD, ctypes.POINTER(NOTIFYICONDATAW)]
+    shell32.Shell_NotifyIconW.restype = wt.BOOL
 
-# --- Structures ---
-class RAWINPUTDEVICE(ctypes.Structure):
-    _fields_ = [("usUsagePage", wt.USHORT), ("usUsage", wt.USHORT),
-                ("dwFlags", wt.DWORD), ("hwndTarget", wt.HWND)]
+    # --- Structures ---
+    class RAWINPUTDEVICE(ctypes.Structure):
+        _fields_ = [("usUsagePage", wt.USHORT), ("usUsage", wt.USHORT),
+                    ("dwFlags", wt.DWORD), ("hwndTarget", wt.HWND)]
 
-class RAWINPUTHEADER(ctypes.Structure):
-    _fields_ = [("dwType", wt.DWORD), ("dwSize", wt.DWORD),
-                ("hDevice", wt.HANDLE), ("wParam", wt.WPARAM)]
+    class RAWINPUTHEADER(ctypes.Structure):
+        _fields_ = [("dwType", wt.DWORD), ("dwSize", wt.DWORD),
+                    ("hDevice", wt.HANDLE), ("wParam", wt.WPARAM)]
 
-class RAWKEYBOARD(ctypes.Structure):
-    _fields_ = [("MakeCode", wt.USHORT), ("Flags", wt.USHORT),
-                ("Reserved", wt.USHORT), ("VKey", wt.USHORT),
-                ("Message", wt.UINT), ("ExtraInformation", wt.ULONG)]
+    class RAWKEYBOARD(ctypes.Structure):
+        _fields_ = [("MakeCode", wt.USHORT), ("Flags", wt.USHORT),
+                    ("Reserved", wt.USHORT), ("VKey", wt.USHORT),
+                    ("Message", wt.UINT), ("ExtraInformation", wt.ULONG)]
 
-class RAWINPUT(ctypes.Structure):
-    _fields_ = [("header", RAWINPUTHEADER), ("keyboard", RAWKEYBOARD)]
+    class RAWINPUT(ctypes.Structure):
+        _fields_ = [("header", RAWINPUTHEADER), ("keyboard", RAWKEYBOARD)]
 
-class WNDCLASSEXW(ctypes.Structure):
-    _fields_ = [
-        ("cbSize", wt.UINT), ("style", wt.UINT), ("lpfnWndProc", ctypes.WINFUNCTYPE(LRESULT, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)),
-        ("cbClsExtra", ctypes.c_int), ("cbWndExtra", ctypes.c_int),
-        ("hInstance", wt.HINSTANCE), ("hIcon", wt.HICON), ("hCursor", wt.HANDLE),
-        ("hbrBackground", wt.HBRUSH), ("lpszMenuName", wt.LPCWSTR),
-        ("lpszClassName", wt.LPCWSTR), ("hIconSm", wt.HICON),
-    ]
+    class WNDCLASSEXW(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wt.UINT), ("style", wt.UINT), ("lpfnWndProc", ctypes.WINFUNCTYPE(LRESULT, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)),
+            ("cbClsExtra", ctypes.c_int), ("cbWndExtra", ctypes.c_int),
+            ("hInstance", wt.HINSTANCE), ("hIcon", wt.HICON), ("hCursor", wt.HANDLE),
+            ("hbrBackground", wt.HBRUSH), ("lpszMenuName", wt.LPCWSTR),
+            ("lpszClassName", wt.LPCWSTR), ("hIconSm", wt.HICON),
+        ]
+
+    # Pre-allocated Raw Input buffer for zero-allocation, single-syscall WM_INPUT handling
+    _RAW_INPUT_BUF_SIZE = 64
+    _RAWINPUTHEADER_SIZE = ctypes.sizeof(RAWINPUTHEADER)
+    _RAWINPUT_KEYBOARD_MIN_SIZE = ctypes.sizeof(RAWINPUT)
+    _raw_input_buf = ctypes.create_string_buffer(_RAW_INPUT_BUF_SIZE)
+    _raw_input_size = wt.UINT(_RAW_INPUT_BUF_SIZE)
+    _raw_input_ptr = ctypes.cast(_raw_input_buf, ctypes.POINTER(RAWINPUT))
+else:
+    user32 = None
+    kernel32 = None
+    shell32 = None
+    LRESULT = None
+    ULONG_PTR = None
+    INVALID_HANDLE_VALUE = -1
+    GUID = None
+    NOTIFYICONDATAW = None
+    RAWINPUTDEVICE = None
+    RAWINPUTHEADER = None
+    RAWKEYBOARD = None
+    RAWINPUT = None
+    WNDCLASSEXW = None
+    _RAW_INPUT_BUF_SIZE = 64
+    _RAWINPUTHEADER_SIZE = 24
+    _RAWINPUT_KEYBOARD_MIN_SIZE = 40
+    _raw_input_buf = None
+    _raw_input_size = None
+    _raw_input_ptr = None
 
 # --- Globals ---
 script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -414,24 +480,38 @@ def _fetch_groq_models(key):
         log(f"Live model fetch (groq) parse error: {e}")
         return []
 
-def fetch_live_models(provider_name, key, force=False):
+def fetch_live_models(provider_name, keys, force=False):
     """Fetch (or return the cached) live model catalog for `provider_name` ('gemini' or
-    'groq'). At most one real network fetch happens per process per provider unless
-    `force=True` — mirrors Android's "attempted" flag so entering Settings again (here:
-    each hot-reload) never re-fires it automatically. Returns a list (possibly empty on
-    failure, in which case the previous cached list — if any — is kept)."""
+    'groq'). `keys` may be a single key string or an iterable of keys (tried in order
+    until one succeeds, so an invalid first key never breaks catalog validation).
+
+    Returns a list of model ids on success, or None if the live catalog could not be
+    reached (network outage / invalid keys). Only successful fetches are cached for the
+    process lifetime — a transient boot-time offline failure is NOT permanently cached,
+    so hot-reload retries cleanly once the network is available."""
     if provider_name not in ("gemini", "groq"):
-        return []
+        return None
+    if isinstance(keys, str):
+        key_list = [keys] if keys.strip() else []
+    else:
+        key_list = [k for k in (keys or []) if isinstance(k, str) and k.strip()]
+    if not key_list:
+        return None
     with _live_model_cache_lock:
         cached = _live_model_cache.get(provider_name)
-        if cached and cached["attempted"] and not force:
+        if cached and cached.get("succeeded") and not force:
             return cached["models"]
-    fetched = _fetch_gemini_models(key) if provider_name == "gemini" else _fetch_groq_models(key)
+    fetched = None
+    for key in key_list:
+        fetched = _fetch_gemini_models(key) if provider_name == "gemini" else _fetch_groq_models(key)
+        if fetched is not None:
+            break
     with _live_model_cache_lock:
+        if fetched is not None:
+            _live_model_cache[provider_name] = {"models": fetched, "succeeded": True}
+            return fetched
         prev = _live_model_cache.get(provider_name)
-        models = fetched if fetched else (prev["models"] if prev else [])
-        _live_model_cache[provider_name] = {"models": models, "attempted": True}
-        return models
+        return prev["models"] if (prev and prev.get("succeeded")) else None
 
 # Pre-allocated buffers for keystroke processing
 key_state = (ctypes.c_ubyte * 256)()
@@ -465,7 +545,13 @@ cf_no_cloud = 0
 
 # Notification state
 _notify_icon_added = False
+_tray_icon_version = 0
+_wm_taskbar_created = 0
 _NOTIFY_ID = 1001
+_notify_lock = threading.Lock()
+_buffer_lock = threading.Lock()
+_config_lock = threading.Lock()
+_log_lock = threading.Lock()
 
 # --- Debug & Logging ---
 debug_mode = "--debug" in sys.argv
@@ -477,36 +563,41 @@ def log(msg):
     line = f"[{ts}] {msg}"
     if debug_mode:
         print(line)
-    if log_file:
-        try:
-            log_file.write(line + "\n")
-            log_file.flush()
-        except (OSError, ValueError):
-            pass
+    with _log_lock:
+        if log_file:
+            try:
+                log_file.write(line + "\n")
+                log_file.flush()
+            except (OSError, ValueError):
+                pass
 
 # --- Notifications ---
 def _ensure_notify_icon():
     """Add the notification tray icon if not already present."""
-    global _notify_icon_added
-    if _notify_icon_added or not hwnd_main:
-        return _notify_icon_added
+    global _notify_icon_added, _tray_icon_version
+    with _notify_lock:
+        if _notify_icon_added or not hwnd_main:
+            return _notify_icon_added
 
-    nid = NOTIFYICONDATAW()
-    nid.cbSize = ctypes.sizeof(NOTIFYICONDATAW)
-    nid.hWnd = hwnd_main
-    nid.uID = _NOTIFY_ID
-    nid.uFlags = NIF_ICON | NIF_TIP | NIF_SHOWTIP | NIF_MESSAGE
-    nid.uCallbackMessage = WM_TRAYICON
-    # Use default app icon (Python's icon shows in header, which is fine)
-    nid.hIcon = user32.LoadIconW(None, ctypes.cast(32512, wt.LPCWSTR))
-    nid.szTip = "SwiftSlate Desktop"
+        nid = NOTIFYICONDATAW()
+        nid.cbSize = ctypes.sizeof(NOTIFYICONDATAW)
+        nid.hWnd = hwnd_main
+        nid.uID = _NOTIFY_ID
+        nid.uFlags = NIF_ICON | NIF_TIP | NIF_SHOWTIP | NIF_MESSAGE
+        nid.uCallbackMessage = WM_TRAYICON
+        # Use default app icon (Python's icon shows in header, which is fine)
+        nid.hIcon = user32.LoadIconW(None, ctypes.cast(32512, wt.LPCWSTR))
+        nid.szTip = "SwiftSlate Desktop"
 
-    if shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(nid)):
-        nid.uVersion = NOTIFYICON_VERSION_4
-        shell32.Shell_NotifyIconW(NIM_SETVERSION, ctypes.byref(nid))
-        _notify_icon_added = True
-        return True
-    return False
+        if shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(nid)):
+            nid.uVersion = NOTIFYICON_VERSION_4
+            if shell32.Shell_NotifyIconW(NIM_SETVERSION, ctypes.byref(nid)):
+                _tray_icon_version = NOTIFYICON_VERSION_4
+            else:
+                _tray_icon_version = 0
+            _notify_icon_added = True
+            return True
+        return False
 
 def notify(title, message, icon=NIIF_INFO):
     """Show a Windows toast notification. Non-blocking, safe to call from any thread.
@@ -515,7 +606,7 @@ def notify(title, message, icon=NIIF_INFO):
     if not hwnd_main:
         # No window yet (startup failure path). Fall back to a message box so
         # errors are not silently swallowed when running under pythonw.exe.
-        if icon in (NIIF_ERROR, NIIF_WARNING):
+        if icon in (NIIF_ERROR, NIIF_WARNING) and user32 is not None:
             mb_icon = 0x10 if icon == NIIF_ERROR else 0x30
             try:
                 user32.MessageBoxW(None, message, title, mb_icon)
@@ -524,28 +615,31 @@ def notify(title, message, icon=NIIF_INFO):
         return
     try:
         _ensure_notify_icon()
-        nid = NOTIFYICONDATAW()
-        nid.cbSize = ctypes.sizeof(NOTIFYICONDATAW)
-        nid.hWnd = hwnd_main
-        nid.uID = _NOTIFY_ID
-        nid.uFlags = NIF_INFO
-        nid.szInfoTitle = title[:63]
-        nid.szInfo = message[:255]
-        nid.dwInfoFlags = icon | NIIF_NOSOUND
-        shell32.Shell_NotifyIconW(NIM_MODIFY, ctypes.byref(nid))
+        with _notify_lock:
+            nid = NOTIFYICONDATAW()
+            nid.cbSize = ctypes.sizeof(NOTIFYICONDATAW)
+            nid.hWnd = hwnd_main
+            nid.uID = _NOTIFY_ID
+            nid.uFlags = NIF_INFO
+            nid.szInfoTitle = title[:63]
+            nid.szInfo = message[:255]
+            nid.dwInfoFlags = icon | NIIF_NOSOUND
+            shell32.Shell_NotifyIconW(NIM_MODIFY, ctypes.byref(nid))
     except Exception as e:
         log(f"Notification failed: {e}")
 
 def _remove_notify_icon():
     """Remove tray icon on exit."""
-    global _notify_icon_added
-    if _notify_icon_added and hwnd_main:
-        nid = NOTIFYICONDATAW()
-        nid.cbSize = ctypes.sizeof(NOTIFYICONDATAW)
-        nid.hWnd = hwnd_main
-        nid.uID = _NOTIFY_ID
-        shell32.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(nid))
-        _notify_icon_added = False
+    global _notify_icon_added, _tray_icon_version
+    with _notify_lock:
+        if _notify_icon_added and hwnd_main:
+            nid = NOTIFYICONDATAW()
+            nid.cbSize = ctypes.sizeof(NOTIFYICONDATAW)
+            nid.hWnd = hwnd_main
+            nid.uID = _NOTIFY_ID
+            shell32.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(nid))
+            _notify_icon_added = False
+            _tray_icon_version = 0
 
 # Debounce: suppress duplicate notifications within 10 seconds
 _last_notify_msg = ""
@@ -562,20 +656,28 @@ def _notify_debounced(message, icon=NIIF_INFO):
     It is now keyed on the message, which still stops a spinning error from spamming the
     tray while letting a genuinely different problem through."""
     global _last_notify_msg, _last_notify_time, _last_error_notify_time, _last_error_notify_msg
-    now = time.time()
-    # Suppress identical messages within 10s
-    if message == _last_notify_msg and (now - _last_notify_time) < 10:
-        return
-    # Throttle repeats of the same error/warning (max 1 per 30s)
-    if icon in (NIIF_ERROR, NIIF_WARNING) and message == _last_error_notify_msg \
-            and (now - _last_error_notify_time) < 30:
-        return
-    _last_notify_msg = message
-    _last_notify_time = now
-    if icon in (NIIF_ERROR, NIIF_WARNING):
-        _last_error_notify_time = now
-        _last_error_notify_msg = message
+    with _notify_lock:
+        now = time.time()
+        # Suppress identical messages within 10s
+        if message == _last_notify_msg and (now - _last_notify_time) < 10:
+            return
+        # Throttle repeats of the same error/warning (max 1 per 30s)
+        if icon in (NIIF_ERROR, NIIF_WARNING) and message == _last_error_notify_msg \
+                and (now - _last_error_notify_time) < 30:
+            return
+        _last_notify_msg = message
+        _last_notify_time = now
+        if icon in (NIIF_ERROR, NIIF_WARNING):
+            _last_error_notify_time = now
+            _last_error_notify_msg = message
     notify("SwiftSlate", message, icon)
+
+def _is_local_endpoint(endpoint):
+    """True when `endpoint` targets a loopback host (localhost, 127.0.0.1, ::1)."""
+    if not endpoint:
+        return False
+    host = (urllib.parse.urlparse(endpoint).hostname or "").lower()
+    return host in ("localhost", "127.0.0.1", "::1")
 
 # --- Load config ---
 def load_config():
@@ -591,10 +693,11 @@ def load_config():
         notify("SwiftSlate", "config.json not found. Create it in .swiftslate folder.", NIIF_ERROR)
         return False
 
-    # Parse config JSON
+    # Parse config JSON into a local variable first — never mutate globals until the
+    # entire config + commands + live-catalog check succeeds.
     try:
         with open(config_path, "r", encoding="utf-8-sig") as f:
-            config = json.load(f)
+            new_config = json.load(f)
     except (json.JSONDecodeError, ValueError) as e:
         log(f"ERROR: config.json parse error: {e}")
         notify("SwiftSlate", f"config.json parse error: {e}", NIIF_ERROR)
@@ -604,12 +707,7 @@ def load_config():
         notify("SwiftSlate", f"Cannot read config.json: {e}", NIIF_ERROR)
         return False
 
-    # Validate the keys BEFORE publishing anything into the globals. This was the only
-    # failure path that returned late, and it ran after api_keys/provider/model/prefix/
-    # temperature/endpoint/key_delay/spinner had already been assigned — so saving a config
-    # with broken api_keys left the app running with api_keys == [] while the watcher logged
-    # "kept previous state", and every later transform then failed for a wrong stated reason.
-    if not isinstance(config, dict):
+    if not isinstance(new_config, dict):
         # A valid JSON document that isn't an object ([...], "str", 42, null) would otherwise
         # raise AttributeError on the .get() below — caught by neither except clause above, so
         # the process died silently under pythonw at startup.
@@ -617,7 +715,7 @@ def load_config():
         notify("SwiftSlate", "config.json must contain a JSON object.", NIIF_ERROR)
         return False
 
-    parsed_keys = config.get("api_keys", [])
+    parsed_keys = new_config.get("api_keys", [])
     if not isinstance(parsed_keys, list):
         # A string here would be iterated character-by-character downstream
         log("ERROR: api_keys in config.json must be a list")
@@ -630,110 +728,100 @@ def load_config():
             print("  Error: No API keys configured. Edit config.json.")
         return False
 
-    api_keys = parsed_keys
-    provider = config.get("provider", "gemini")
-    # Membership must be checked BEFORE default_model is derived from it: a typo'd or
-    # differently-cased provider ("Gemini", "gemeni") otherwise falls through to the
-    # Groq default model while provider is later coerced to gemini, so every request
-    # sends a Groq model id to Gemini and fails.
-    if provider not in ("groq", "gemini", "custom"):
-        log(f"WARNING: Unknown provider '{provider}', defaulting to gemini")
-        provider = "gemini"
-    default_model = DEFAULT_GEMINI_MODEL if provider == "gemini" else DEFAULT_GROQ_MODEL
-    model = config.get("model", default_model)
-    if not isinstance(model, str) or not model.strip():
-        log(f"WARNING: Invalid model value, defaulting to {default_model}")
-        model = default_model
-    prefix = config.get("prefix", "?")
-    temperature = config.get("temperature", 0.5)
-    custom_endpoint = config.get("endpoint", "")
-    if not isinstance(custom_endpoint, str):
-        # A non-string endpoint would crash .startswith() validation below
-        log("WARNING: Invalid endpoint value, ignoring")
-        custom_endpoint = ""
+    new_provider = new_config.get("provider", "gemini")
+    # Validate provider and custom endpoint BEFORE deriving default_model, so a broken
+    # custom endpoint falls back straight to Gemini's default without querying Groq's default.
+    if new_provider not in ("groq", "gemini", "custom"):
+        log(f"WARNING: Unknown provider '{new_provider}', defaulting to gemini")
+        new_provider = "gemini"
 
-    # Validate prefix (must happen before translate_prefix is computed)
-    if not isinstance(prefix, str) or not prefix:
+    new_custom_endpoint = new_config.get("endpoint", "")
+    if not isinstance(new_custom_endpoint, str):
+        log("WARNING: Invalid endpoint value, ignoring")
+        new_custom_endpoint = ""
+
+    if new_provider == "custom" and not new_custom_endpoint:
+        log("WARNING: Custom provider but no endpoint set, defaulting to gemini")
+        notify("SwiftSlate", "Custom provider has no endpoint configured - falling back to Gemini.", NIIF_WARNING)
+        new_provider = "gemini"
+
+    if new_provider == "custom" and new_custom_endpoint and not new_custom_endpoint.startswith(("http://", "https://")):
+        log("WARNING: Custom endpoint must start with http:// or https://")
+        notify("SwiftSlate", "Custom endpoint URL is invalid - falling back to Gemini.", NIIF_ERROR)
+        new_provider = "gemini"
+
+    if new_provider == "custom" and new_custom_endpoint.startswith("http://"):
+        # Plaintext HTTP is normal for local LLMs (including IPv6 http://[::1]:...);
+        # warn only for remote hosts.
+        if not _is_local_endpoint(new_custom_endpoint):
+            log("WARNING: Custom endpoint uses plaintext HTTP - API key sent unencrypted")
+            notify("SwiftSlate", "Endpoint uses HTTP, not HTTPS. API key is sent unencrypted.", NIIF_WARNING)
+
+    default_model = DEFAULT_GEMINI_MODEL if new_provider == "gemini" else DEFAULT_GROQ_MODEL
+    new_model = new_config.get("model", default_model)
+    if not isinstance(new_model, str) or not new_model.strip():
+        log(f"WARNING: Invalid model value, defaulting to {default_model}")
+        new_model = default_model
+
+    new_prefix = new_config.get("prefix", "?")
+    if not isinstance(new_prefix, str) or not new_prefix:
         log("WARNING: Invalid prefix, defaulting to '?'")
-        prefix = "?"
-    translate_prefix = prefix + "translate:"
+        new_prefix = "?"
+    new_translate_prefix = new_prefix + "translate:"
 
     # Validate temperature. json.load accepts Infinity/NaN and huge int literals, and
-    # float(10**400)/int(inf)/int(nan) raise — an exception here would abort load_config
-    # halfway, leaving some globals published and others stale (e.g. a new prefix live while
-    # trigger_strings still holds the old one), with no notification.
-    if not isinstance(temperature, (int, float)) or isinstance(temperature, bool) \
-            or not _finite(temperature):
-        temperature = 0.5
-    temperature = max(0.0, min(2.0, float(temperature)))
+    # float(10**400)/int(inf)/int(nan) raise.
+    new_temperature = new_config.get("temperature", 0.5)
+    if not isinstance(new_temperature, (int, float)) or isinstance(new_temperature, bool) \
+            or not _finite(new_temperature):
+        new_temperature = 0.5
+    new_temperature = max(0.0, min(2.0, float(new_temperature)))
 
     # Validate key_delay (ms between dependent keystrokes — increase on slow machines)
-    key_delay_ms = config.get("key_delay", 200)
+    key_delay_ms = new_config.get("key_delay", 200)
     if not isinstance(key_delay_ms, (int, float)) or isinstance(key_delay_ms, bool) \
             or not _finite(key_delay_ms):
         key_delay_ms = 200
     key_delay_ms = max(30, min(500, int(key_delay_ms)))  # Clamp 30-500ms
-    key_delay = key_delay_ms / 1000.0  # Convert to seconds for time.sleep()
+    new_key_delay = key_delay_ms / 1000.0  # Convert to seconds for time.sleep()
 
     # Validate spinner mode (animated | static | off)
-    spinner_mode = config.get("spinner", "animated")
-    if spinner_mode not in ("animated", "static", "off"):
-        log(f"WARNING: Invalid spinner mode '{spinner_mode}', defaulting to animated")
-        spinner_mode = "animated"
-
-    if provider == "custom" and not custom_endpoint:
-        log("WARNING: Custom provider but no endpoint set, defaulting to gemini")
-        notify("SwiftSlate", "Custom provider has no endpoint configured - falling back to Gemini.", NIIF_WARNING)
-        provider = "gemini"
-
-    if provider == "custom" and custom_endpoint and not custom_endpoint.startswith(("http://", "https://")):
-        log("WARNING: Custom endpoint must start with http:// or https://")
-        notify("SwiftSlate", "Custom endpoint URL is invalid - falling back to Gemini.", NIIF_ERROR)
-        provider = "gemini"
-
-    if provider == "custom" and custom_endpoint.startswith("http://"):
-        # Plaintext HTTP is normal for local LLMs; warn only for remote hosts
-        host = custom_endpoint[7:].split("/")[0].split(":")[0].lower()
-        if host not in ("localhost", "127.0.0.1", "::1"):
-            log("WARNING: Custom endpoint uses plaintext HTTP - API key sent unencrypted")
-            notify("SwiftSlate", "Endpoint uses HTTP, not HTTPS. API key is sent unencrypted.", NIIF_WARNING)
+    new_spinner_mode = new_config.get("spinner", "animated")
+    if new_spinner_mode not in ("animated", "static", "off"):
+        log(f"WARNING: Invalid spinner mode '{new_spinner_mode}', defaulting to animated")
+        new_spinner_mode = "animated"
 
     # Coerce the model to one the ACTIVE provider actually offers. Mirrors Android's
     # GroqModels.sanitize()/GeminiModels.sanitize(): a known-retired id always migrates
-    # to the default (requests with it always fail). An id that is merely absent from
-    # the curated GROQ_MODEL_PARAMS/GEMINI_MODEL_PARAMS table is checked against the
-    # provider's live /models catalog (issue #148 parity) before falling back — this
-    # lets a model added by the provider after this app shipped be used immediately,
-    # exactly like Android's dynamic Settings dropdown. Off-catalog models get no
-    # curated reasoning/thinking params (every model accepts that). The live fetch
-    # only runs once per process per provider and needs a key, so it never blocks
-    # startup on a slow/absent network beyond one bounded request.
+    # to the default (requests with it always fail). An id absent from the curated
+    # table is checked against the provider's live /models catalog (trying all keys in
+    # order). If the live catalog cannot be reached (e.g. Windows login before Wi-Fi
+    # connects), fail open and keep the configured model instead of silently downgrading.
     # Custom endpoints are exempt: their model names are user-defined by design.
-    if provider == "groq" and model in GROQ_RETIRED_IDS:
-        log(f"WARNING: Retired Groq model '{model}', falling back to {DEFAULT_GROQ_MODEL}")
-        notify("SwiftSlate", f"Model '{model}' has been retired - using {DEFAULT_GROQ_MODEL}.", NIIF_WARNING)
-        model = DEFAULT_GROQ_MODEL
-    elif provider == "gemini" and model in GEMINI_RETIRED_IDS:
-        log(f"WARNING: Retired Gemini model '{model}', falling back to {DEFAULT_GEMINI_MODEL}")
-        notify("SwiftSlate", f"Model '{model}' has been retired - using {DEFAULT_GEMINI_MODEL}.", NIIF_WARNING)
-        model = DEFAULT_GEMINI_MODEL
-    elif provider in ("groq", "gemini"):
-        curated = GROQ_MODEL_PARAMS if provider == "groq" else GEMINI_MODEL_PARAMS
-        default_for_provider = DEFAULT_GROQ_MODEL if provider == "groq" else DEFAULT_GEMINI_MODEL
-        if model not in curated:
-            live_models = fetch_live_models(provider, api_keys[0]) if api_keys else []
-            if model in live_models:
-                log(f"Model '{model}' not curated but found in live {provider} catalog - using as-is")
+    if new_provider == "groq" and new_model in GROQ_RETIRED_IDS:
+        log(f"WARNING: Retired Groq model '{new_model}', falling back to {DEFAULT_GROQ_MODEL}")
+        notify("SwiftSlate", f"Model '{new_model}' has been retired - using {DEFAULT_GROQ_MODEL}.", NIIF_WARNING)
+        new_model = DEFAULT_GROQ_MODEL
+    elif new_provider == "gemini" and new_model in GEMINI_RETIRED_IDS:
+        log(f"WARNING: Retired Gemini model '{new_model}', falling back to {DEFAULT_GEMINI_MODEL}")
+        notify("SwiftSlate", f"Model '{new_model}' has been retired - using {DEFAULT_GEMINI_MODEL}.", NIIF_WARNING)
+        new_model = DEFAULT_GEMINI_MODEL
+    elif new_provider in ("groq", "gemini"):
+        curated = GROQ_MODEL_PARAMS if new_provider == "groq" else GEMINI_MODEL_PARAMS
+        default_for_provider = DEFAULT_GROQ_MODEL if new_provider == "groq" else DEFAULT_GEMINI_MODEL
+        if new_model not in curated:
+            live_models = fetch_live_models(new_provider, parsed_keys)
+            if live_models is None:
+                log(f"WARNING: Could not reach live {new_provider} catalog; keeping configured model '{new_model}'")
+            elif new_model in live_models:
+                log(f"Model '{new_model}' not curated but found in live {new_provider} catalog - using as-is")
             else:
-                log(f"WARNING: Unknown {provider} model '{model}', falling back to {default_for_provider}")
-                notify("SwiftSlate", f"Unknown model '{model}' - using {default_for_provider}.", NIIF_WARNING)
-                model = default_for_provider
+                log(f"WARNING: Unknown {new_provider} model '{new_model}', falling back to {default_for_provider}")
+                notify("SwiftSlate", f"Unknown model '{new_model}' - using {default_for_provider}.", NIIF_WARNING)
+                new_model = default_for_provider
 
     # Load commands into FRESH containers, then atomically swap the global
-    # references at the end. The message-loop thread iterates these dicts on
-    # every keystroke; mutating them in place from the watcher thread could
-    # raise "RuntimeError: dictionary changed size during iteration" and
-    # silently kill trigger detection for that keystroke.
+    # references at the end.
     new_commands = {}
     commands_path = os.path.join(script_dir, "commands.json")
     if os.path.exists(commands_path):
@@ -781,19 +869,39 @@ def load_config():
     new_trigger_strings = {}
     new_trigger_last_chars = set()
     for t in new_commands:
-        full = prefix + t
+        full = new_prefix + t
         new_trigger_strings[t] = full
         new_trigger_last_chars.add(full[-1])
-    # translate:XX ends in any letter
-    for c in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ":
+    # translate:XX ends in any letter or digit (matches isalnum check in trigger detector)
+    for c in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789":
         new_trigger_last_chars.add(c)
 
-    # Atomic swap: rebinding a global reference is atomic under the GIL, so the
-    # message-loop thread always sees either the old or the new complete set,
-    # never a half-built one.
-    commands = new_commands
-    trigger_strings = new_trigger_strings
-    trigger_last_chars = new_trigger_last_chars
+    # Buffer only needs to hold the longest trigger (+ margin for translate:XXXXX).
+    # Smaller buffer = less sensitive typed data held in memory at any time.
+    longest_trigger = max((len(f) for f in new_trigger_strings.values()), default=20)
+    translate_len = len(new_translate_prefix) + 5  # ?translate:XXXXX
+    new_max_buffer_len = max(longest_trigger, translate_len) + 5
+
+    # Commit all validated config globals together under lock so readers never see a
+    # half-updated combination (e.g. new provider with old model during a live fetch),
+    # and resize keystroke_buffer safely without racing the main thread's deque mutations.
+    with _config_lock:
+        config = new_config
+        api_keys = parsed_keys
+        provider = new_provider
+        model = new_model
+        prefix = new_prefix
+        translate_prefix = new_translate_prefix
+        temperature = new_temperature
+        custom_endpoint = new_custom_endpoint
+        key_delay = new_key_delay
+        spinner_mode = new_spinner_mode
+        commands = new_commands
+        trigger_strings = new_trigger_strings
+        trigger_last_chars = new_trigger_last_chars
+        max_buffer_len = new_max_buffer_len
+    with _buffer_lock:
+        keystroke_buffer = collections.deque(keystroke_buffer, maxlen=new_max_buffer_len)
 
     # Warn about shadowed triggers: trigger detection fires on the first match, so if one
     # trigger is a prefix of another (e.g. "fix" and "fixit"), the shorter one always wins
@@ -810,88 +918,157 @@ def load_config():
         for a2, b2 in shadowed:
             log(f"WARNING: trigger '{a2}' is a prefix of '{b2}' — '{b2}' will never fire")
         notify("SwiftSlate", f"Trigger '{a}' shadows '{b}' — the shorter one always fires first.{extra}", NIIF_WARNING)
-    # Buffer only needs to hold the longest trigger (+ margin for translate:XXXXX).
-    # Smaller buffer = less sensitive typed data held in memory at any time.
-    longest_trigger = max((len(f) for f in new_trigger_strings.values()), default=20)
-    translate_len = len(translate_prefix) + 5  # ?translate:XXXXX
-    max_buffer_len = max(longest_trigger, translate_len) + 5
-    keystroke_buffer = collections.deque(keystroke_buffer, maxlen=max_buffer_len)
 
-    log(f"Config loaded: model={model}, prefix={prefix}, keys={len(api_keys)}, key_delay={key_delay_ms}ms")
-    log(f"Commands loaded: {len(commands)}")
+    log(f"Config loaded: model={new_model}, prefix={new_prefix}, keys={len(parsed_keys)}, key_delay={key_delay_ms}ms")
+    log(f"Commands loaded: {len(new_commands)}")
     return True
 
 # --- Hot reload: watch config files for changes ---
 _config_mtime = 0
 _commands_mtime = 0
+_watcher_stop_handle = None
+
+def _check_and_reload_configs(config_path, commands_path):
+    """Compare current mtimes against cached values and hot-reload if changed.
+    Returns True if a reload is still pending (deferred while `processing`), False otherwise."""
+    global _config_mtime, _commands_mtime
+    ct = os.path.getmtime(config_path) if os.path.exists(config_path) else 0
+    cm = os.path.getmtime(commands_path) if os.path.exists(commands_path) else 0
+
+    # Use != (not >) so restoring a backup file with an older mtime still triggers reload.
+    if ct == _config_mtime and cm == _commands_mtime:
+        return False
+
+    if processing:
+        log("Hot reload: deferred (processing)")
+        return True
+
+    old_keys = list(api_keys)
+    # load_config builds fresh structures and commits atomically on success.
+    if load_config():
+        _config_mtime = ct
+        _commands_mtime = cm
+        # Clear invalid-key marks on config fix; reset rate-limit cooldowns only if keys changed.
+        _invalid_keys.clear()
+        if set(api_keys) != set(old_keys):
+            _rate_limited_keys.clear()
+        log("Hot reload: config/commands reloaded")
+        _notify_debounced("Config reloaded.", NIIF_INFO)
+    else:
+        # Record mtimes so a persistently-broken file is not re-notified repeatedly;
+        # the next save changes the mtime and retriggers a reload.
+        _config_mtime = ct
+        _commands_mtime = cm
+        log("Hot reload: config invalid, kept previous state")
+    return False
+
+def _stop_file_watcher():
+    """Signal the event-driven file watcher to exit cleanly."""
+    h = _watcher_stop_handle
+    if h and kernel32 is not None:
+        try:
+            kernel32.SetEvent(h)
+        except Exception:
+            pass
 
 def _start_file_watcher():
-    """Background thread that reloads config/commands when files change."""
+    """Background thread that reloads config/commands when files change.
+    Uses Win32 FindFirstChangeNotificationW + WaitForMultipleObjects for zero idle wakeups
+    and instant reload (<150ms), falling back to 2s polling if the directory cannot be watched."""
     global _config_mtime, _commands_mtime
 
     config_path = os.path.join(script_dir, "config.json")
     commands_path = os.path.join(script_dir, "commands.json")
 
     # Store initial mtimes
-    try: _config_mtime = os.path.getmtime(config_path)
-    except OSError: pass
-    try: _commands_mtime = os.path.getmtime(commands_path)
-    except OSError: pass
+    try:
+        _config_mtime = os.path.getmtime(config_path)
+    except OSError:
+        pass
+    try:
+        _commands_mtime = os.path.getmtime(commands_path)
+    except OSError:
+        pass
 
-    def watcher():
-        global _config_mtime, _commands_mtime
+    def _polling_loop():
         while True:
             time.sleep(2)
             try:
-                changed = False
-                ct = os.path.getmtime(config_path) if os.path.exists(config_path) else 0
-                cm = os.path.getmtime(commands_path) if os.path.exists(commands_path) else 0
-
-                # Use != (not >) so restoring a backup file with an older
-                # mtime still triggers a reload
-                if ct != _config_mtime or cm != _commands_mtime:
-                    changed = True
-
-                if changed and not processing:
-                    old_keys = list(api_keys)
-
-                    # load_config builds fresh structures and swaps them in
-                    # atomically on success. On failure the previous working
-                    # trigger set is left untouched, so there is no longer a
-                    # window where the live dicts are cleared mid-keystroke.
-                    if load_config():
-                        _config_mtime = ct
-                        _commands_mtime = cm
-                        # Invalid-key marks are permanent for the process lifetime, so a
-                        # config fix must clear them — otherwise selecting a model the keys
-                        # can't access (403 on every key) wedges the app on "All API keys
-                        # rejected" even after the model is corrected, until restart.
-                        # Rate-limit cooldowns are time-based and self-heal, so those only
-                        # reset when the key set itself changed.
-                        _invalid_keys.clear()
-                        if set(api_keys) != set(old_keys):
-                            _rate_limited_keys.clear()
-                        log("Hot reload: config/commands reloaded")
-                        _notify_debounced("Config reloaded.", NIIF_INFO)
-                    else:
-                        # Record mtimes so a persistently-broken file is not
-                        # re-parsed (and re-notified) every 2 seconds; the next
-                        # save changes the mtime and retriggers a reload
-                        _config_mtime = ct
-                        _commands_mtime = cm
-                        log("Hot reload: config invalid, kept previous state")
-                        # load_config() already raised a specific notification (parse error with
-                        # position, missing keys, bad endpoint). A generic one here replaced that
-                        # balloon microseconds later and threw the useful detail away.
-                elif changed and processing:
-                    # Don't update mtimes — retry on next tick
-                    log("Hot reload: deferred (processing)")
+                _check_and_reload_configs(config_path, commands_path)
             except Exception as e:
                 log(f"Hot reload error: {e}")
+
+    def watcher():
+        global _watcher_stop_handle
+        if sys.platform != "win32" or kernel32 is None or wt is None:
+            _polling_loop()
+            return
+
+        watch_flags = FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME
+        change_handle = kernel32.FindFirstChangeNotificationW(script_dir, False, watch_flags)
+        if not change_handle or change_handle == INVALID_HANDLE_VALUE:
+            log("Hot reload: FindFirstChangeNotificationW unavailable, falling back to polling")
+            _polling_loop()
+            return
+
+        stop_handle = kernel32.CreateEventW(None, True, False, None)
+        if not stop_handle:
+            kernel32.FindCloseChangeNotification(change_handle)
+            _polling_loop()
+            return
+
+        _watcher_stop_handle = stop_handle
+        handles = (wt.HANDLE * 2)(stop_handle, change_handle)
+        pending_reload = False
+        log("Hot reload: kernel directory watcher active (0 idle wakeups)")
+        try:
+            while True:
+                # Sleep indefinitely (0 wakeups) unless a reload was deferred while processing.
+                timeout_ms = 500 if pending_reload else INFINITE
+                wait_res = kernel32.WaitForMultipleObjects(2, handles, False, timeout_ms)
+                if wait_res == WAIT_OBJECT_0:
+                    # Clean shutdown requested
+                    return
+                if wait_res == WAIT_OBJECT_0 + 1:
+                    # Brief debounce so multi-step editor saves (write temp -> rename) finish,
+                    # then re-arm BEFORE checking mtimes so a save during load_config isn't missed.
+                    time.sleep(0.15)
+                    if not kernel32.FindNextChangeNotification(change_handle):
+                        log("Hot reload: FindNextChangeNotification failed, falling back to polling")
+                        break
+                    try:
+                        pending_reload = _check_and_reload_configs(config_path, commands_path)
+                    except Exception as e:
+                        log(f"Hot reload error: {e}")
+                elif wait_res == WAIT_TIMEOUT:
+                    try:
+                        pending_reload = _check_and_reload_configs(config_path, commands_path)
+                    except Exception as e:
+                        log(f"Hot reload error: {e}")
+                else:
+                    log(f"Hot reload: WaitForMultipleObjects returned {wait_res}, falling back to polling")
+                    break
+        finally:
+            _watcher_stop_handle = None
+            kernel32.FindCloseChangeNotification(change_handle)
+            kernel32.CloseHandle(stop_handle)
+        _polling_loop()
 
     threading.Thread(target=watcher, daemon=True).start()
 
 # --- Key rotation with rate-limit tracking ---
+def _has_available_key(already_tried=()):
+    """True if at least one configured key is unbenched and not in `already_tried`."""
+    if not api_keys:
+        return False
+    now = time.time()
+    return any(
+        k not in already_tried
+        and not _is_key_invalid(k)
+        and now > _rate_limited_keys.get(k, 0)
+        for k in api_keys
+    )
+
 def get_next_key(already_tried=()):
     """Round-robin key selection, skipping benched keys and anything in `already_tried`.
 
@@ -1005,7 +1182,7 @@ def classify_error(e, http_code=None):
         if 500 <= e.code <= 599:
             return ERR_SERVER
         return ERR_OTHER
-    if isinstance(e, (urllib.error.URLError, TimeoutError, OSError)):
+    if isinstance(e, (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException)):
         return ERR_NETWORK
     return ERR_OTHER
 
@@ -1060,10 +1237,17 @@ def call_api(text, prompt):
     On network/timeout failures, checks connectivity first before retrying.
     Returns (result_text, error_reason) — one will be None."""
     system_content = SYSTEM_PROMPT_PREFIX + prompt
-    # One attempt per configured key, matching Android's CommandRunner: get_next_key
-    # already skips keys that are benched (rate-limited/invalid) or already tried in
-    # this call, so the loop naturally stops once every key has had a turn.
-    max_attempts = max(len(api_keys), 1)
+    # Snapshot active settings so a concurrent hot-reload cannot mix provider/model/keys mid-call.
+    with _config_lock:
+        active_keys = list(api_keys)
+        active_provider = provider
+        active_model = model
+        active_endpoint = custom_endpoint
+
+    # One attempt per configured key, matching Android's CommandRunner, except a single-key
+    # setup gets one transient retry after a 1s pause on network/5xx errors (matching README).
+    single_key_retry_available = (len(active_keys) == 1)
+    max_attempts = 2 if single_key_retry_available else max(len(active_keys), 1)
     last_error = None
     failure_reason = None
 
@@ -1072,9 +1256,9 @@ def call_api(text, prompt):
         key = get_next_key(tried_keys)
         if not key:
             # All keys exhausted
-            if not api_keys:
+            if not active_keys:
                 failure_reason = "No API keys configured. Add one to config.json."
-            elif sum(1 for k in api_keys if _is_key_invalid(k)) >= len(api_keys):
+            elif sum(1 for k in active_keys if _is_key_invalid(k)) >= len(active_keys):
                 if len(tried_keys) > 1:
                     failure_reason = f"All {len(tried_keys)} API keys were rejected by the provider. Check your keys in config.json."
                 elif tried_keys:
@@ -1083,8 +1267,8 @@ def call_api(text, prompt):
                     failure_reason = f"API key was rejected by the provider ({hint}). Check your key in config.json."
                 else:
                     failure_reason = ("All API keys were rejected by the provider. Check your keys, and "
-                                      f"that '{model}' is available to them.")
-            elif any(time.time() <= _rate_limited_keys.get(k, 0) for k in api_keys):
+                                      f"that '{active_model}' is available to them.")
+            elif any(time.time() <= _rate_limited_keys.get(k, 0) for k in active_keys):
                 failure_reason = "All API keys are rate limited. Wait a moment and try again."
             elif not failure_reason:
                 failure_reason = "No API key was available for this request."
@@ -1092,10 +1276,10 @@ def call_api(text, prompt):
 
         tried_keys.add(key)
         try:
-            if provider == "gemini":
+            if active_provider == "gemini":
                 result = _call_gemini(text, system_content, key)
             else:
-                endpoint = custom_endpoint if provider == "custom" else "https://api.groq.com/openai/v1"
+                endpoint = active_endpoint if active_provider == "custom" else "https://api.groq.com/openai/v1"
                 result = _call_openai_compatible(text, system_content, key, endpoint)
 
             if result is not None:
@@ -1115,6 +1299,10 @@ def call_api(text, prompt):
 
             # 413 = per-minute token budget limit exceeded. Fail fast without key rotation
             if e.code == 413:
+                try:
+                    e.close()
+                except Exception:
+                    pass
                 log("Request too large for per-minute token limit — failing fast")
                 failure_reason = ("Text is too long for this model's per-minute token limit. "
                                   "Select less text and try again.")
@@ -1125,6 +1313,11 @@ def call_api(text, prompt):
                 err_body = e.read(65_537).decode("utf-8", "replace")[:65_536]
             except Exception as read_err:
                 log(f"Failed to read error body: {read_err}")
+            finally:
+                try:
+                    e.close()
+                except Exception:
+                    pass
             err_code, err_msg = _parse_api_error(err_body)
             detail = err_msg or err_body[:200]
 
@@ -1134,7 +1327,7 @@ def call_api(text, prompt):
                     or "api_key_invalid" in detail.lower()
                     or "api key not valid" in detail.lower()):
                 mark_key_invalid(key)
-                if len(api_keys) > 1:
+                if len(active_keys) > 1:
                     hint = f"••••{key[-4:]}" if len(key) >= 4 else "key"
                     failure_reason = f"Invalid API key ({hint}). Check your keys in config.json."
                 else:
@@ -1162,21 +1355,25 @@ def call_api(text, prompt):
 
             elif err_type == ERR_INVALID_KEY:
                 mark_key_invalid(key)
-                if len(api_keys) > 1:
+                if len(active_keys) > 1:
                     hint = f"••••{key[-4:]}" if len(key) >= 4 else "key"
                     failure_reason = f"Invalid API key ({hint}). Check your keys in config.json."
                 else:
                     failure_reason = (f"API key rejected. Check your keys, and that "
-                                      f"'{model}' is available to them.")
+                                      f"'{active_model}' is available to them.")
                 continue  # Try next key
 
             elif err_type == ERR_SERVER:
                 failure_reason = "Server error. Could not reach the API."
-                continue  # 5xx — try next key
+                if single_key_retry_available:
+                    single_key_retry_available = False
+                    tried_keys.discard(key)
+                    time.sleep(1)
+                continue  # 5xx — try next key (or 1 transient retry for single-key setups)
 
             else:
                 if e.code == 404 or err_code == "model_not_found":
-                    failure_reason = (f"Model '{model}' not found or not available to this key. "
+                    failure_reason = (f"Model '{active_model}' not found or not available to this key. "
                                       f"Check the model in config.json.")
                 else:
                     failure_reason = "Request failed. Check your settings in config.json."
@@ -1188,23 +1385,28 @@ def call_api(text, prompt):
             log(f"Attempt {attempt+1}/{max_attempts}: {err_type} - {e}")
 
             if err_type == ERR_NETWORK:
-                # Network failed — check if internet is even reachable. Distinguishing "no
-                # internet at all" from "provider unreachable but internet is fine" avoids
-                # burning through every configured key on a dead connection and gives a
-                # much clearer error than "provider unreachable" repeated per key.
-                log("Network error — checking connectivity...")
-                if not _check_network():
-                    log("No internet — aborting retries")
-                    failure_reason = "No internet connection."
-                    break
-                # Network is fine — problem is provider-side, try next key
-                log("Network OK — retrying with next key")
-                # README-documented behavior: wait 1s before retrying — transient blips
-                # (DNS hiccups, Wi-Fi roam) usually clear within a second, and the pause
-                # avoids hammering the provider with an immediate re-request.
-                time.sleep(1)
+                # Skip public-internet probing for local custom endpoints (e.g. offline Ollama)
+                # and when an HTTP(S) proxy is configured (direct TCP to 1.1.1.1:443 may be blocked).
+                skip_net_check = (
+                    (active_provider == "custom" and _is_local_endpoint(active_endpoint))
+                    or bool(urllib.request.getproxies())
+                )
+                if not skip_net_check:
+                    log("Network error — checking connectivity...")
+                    if not _check_network():
+                        log("No internet — aborting retries")
+                        failure_reason = "No internet connection."
+                        break
                 failure_reason = f"Provider unreachable ({type(e).__name__})."
-                continue
+                if single_key_retry_available:
+                    single_key_retry_available = False
+                    tried_keys.discard(key)
+                if attempt + 1 < max_attempts and _has_available_key(tried_keys):
+                    # README-documented behavior: wait 1s before retrying transient blips.
+                    log("Network OK — retrying after 1s")
+                    time.sleep(1)
+                    continue
+                break
             else:
                 failure_reason = f"Network error: {type(e).__name__}."
                 break
@@ -1296,10 +1498,19 @@ def _call_gemini(text, system_content, key):
                 finish = candidates[0].get("finishReason", "")
                 if finish in ("SAFETY", "RECITATION", "PROHIBITED_CONTENT", "SPII", "BLOCKLIST"):
                     raise ApiResponseError("Response blocked by safety filters. Try rephrasing.")
-                # `content` can be JSON null, and parts[0] need not be an object — both used to
+                # `content` can be JSON null, and parts elements need not be dicts — both used to
                 # escape as "Unexpected error: AttributeError." instead of a real message.
+                # Thinking models may emit thought parts ({"thought": true, "text": "..."}) or
+                # split output across multiple text parts, so collect all non-thought text parts.
                 parts = (candidates[0].get("content") or {}).get("parts") or []
-                result = (parts[0].get("text") or "").strip() if parts else ""
+                if parts and not all(isinstance(p, dict) for p in parts):
+                    raise ApiResponseError("Provider returned an unreadable response. Try again.")
+                text_parts = [
+                    p.get("text") or ""
+                    for p in parts
+                    if not p.get("thought") and isinstance(p.get("text"), str)
+                ]
+                result = "".join(text_parts).strip()
             except ApiResponseError:
                 raise
             except (AttributeError, TypeError, KeyError, IndexError) as parse_err:
@@ -1379,8 +1590,12 @@ def _call_openai_compatible(text, system_content, key, endpoint):
 
 # --- Clipboard (silent, no history pollution) ---
 # Formats that can be copied as raw bytes and re-set later. Text formats are skipped
-# (restored via CF_UNICODETEXT), GDI-handle formats (CF_BITMAP, metafiles) and
-# CF_OWNERDISPLAY cannot survive an EmptyClipboard by copying bytes.
+# (restored via CF_UNICODETEXT), GDI-handle formats (CF_BITMAP, CF_PALETTE, metafiles),
+# synthesized CF_LOCALE (16), CF_OWNERDISPLAY (0x80), and CF_DSP* (0x81-0x8E) cannot be
+# snapshotted as raw HGLOBAL blobs or would falsely mark every plain-text clipboard as
+# having non-text data.
+_SKIP_SNAPSHOT_FORMATS = {1, 2, 3, 7, 9, 13, 14, 16, 0x80, 0x81, 0x82, 0x83, 0x8E}
+
 def _snapshot_nontext_clipboard():
     """Byte-copy every non-text clipboard format into memory so the user's image or
     file selection survives the grab's EmptyClipboard. Returns a list of (fmt, bytes)."""
@@ -1393,7 +1608,7 @@ def _snapshot_nontext_clipboard():
             fmt = user32.EnumClipboardFormats(fmt)
             if fmt == 0:
                 break
-            if fmt in (1, 2, 3, 7, 13, 14, 0x80):  # TEXT/OEMTEXT/UNICODETEXT, BITMAP, metafiles, owner-display
+            if fmt in _SKIP_SNAPSHOT_FORMATS:
                 continue
             if fmt in (cf_exclude, cf_no_history, cf_no_cloud):
                 continue
@@ -1417,9 +1632,12 @@ def _snapshot_nontext_clipboard():
     return saved
 
 def set_clipboard_silent(text, extra_formats=None):
-    """Set clipboard text, excluding from history. Returns True on success.
-    extra_formats: (fmt, bytes) pairs from _snapshot_nontext_clipboard() to restore
-    alongside the text (e.g. the user's image that the grab had to clear)."""
+    """Set clipboard text and/or non-text formats, excluding from history. Returns True on success.
+    text: string to place as CF_UNICODETEXT, or None to restore only `extra_formats` (e.g. an image)
+    without polluting the clipboard with an empty text format.
+    extra_formats: (fmt, bytes) pairs from _snapshot_nontext_clipboard()."""
+    if text is None and not extra_formats:
+        return True
     # Use hwnd_main as clipboard owner so EmptyClipboard + SetClipboardData works correctly.
     # Per MS docs, OpenClipboard(NULL) + EmptyClipboard sets owner to NULL, which can
     # cause SetClipboardData to fail.
@@ -1429,20 +1647,21 @@ def set_clipboard_silent(text, extra_formats=None):
     try:
         if not user32.EmptyClipboard():
             return False
-        # Set text as CF_UNICODETEXT
-        data = (text + "\0").encode("utf-16-le")
-        hmem = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
-        if not hmem:
-            return False
-        ptr = kernel32.GlobalLock(hmem)
-        if not ptr:
-            kernel32.GlobalFree(hmem)
-            return False
-        ctypes.memmove(ptr, data, len(data))
-        kernel32.GlobalUnlock(hmem)
-        if not user32.SetClipboardData(CF_UNICODETEXT, hmem):
-            kernel32.GlobalFree(hmem)
-            return False
+        if text is not None:
+            # Set text as CF_UNICODETEXT
+            data = (text + "\0").encode("utf-16-le")
+            hmem = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
+            if not hmem:
+                return False
+            ptr = kernel32.GlobalLock(hmem)
+            if not ptr:
+                kernel32.GlobalFree(hmem)
+                return False
+            ctypes.memmove(ptr, data, len(data))
+            kernel32.GlobalUnlock(hmem)
+            if not user32.SetClipboardData(CF_UNICODETEXT, hmem):
+                kernel32.GlobalFree(hmem)
+                return False
 
         # Exclusion flags
         for fmt, val in [(cf_exclude, 1), (cf_no_history, 0), (cf_no_cloud, 0)]:
@@ -1464,14 +1683,31 @@ def set_clipboard_silent(text, extra_formats=None):
             if not hmem:
                 continue
             ptr = kernel32.GlobalLock(hmem)
-            if ptr:
-                ctypes.memmove(ptr, blob, len(blob))
-                kernel32.GlobalUnlock(hmem)
+            if not ptr:
+                kernel32.GlobalFree(hmem)
+                continue
+            ctypes.memmove(ptr, blob, len(blob))
+            kernel32.GlobalUnlock(hmem)
             if not user32.SetClipboardData(fmt, hmem):
                 kernel32.GlobalFree(hmem)
         return True
     finally:
         user32.CloseClipboard()
+
+def _restore_clipboard(prev_clip, prev_extra, *, expected_seq=None):
+    """Restore the user's prior clipboard unless another app has written to it since."""
+    if prev_clip is None and not prev_extra:
+        return
+    if expected_seq is not None:
+        # Early bailout after grab_field_text(): clipboard may be owned by the target app
+        # (from our Ctrl+C) rather than hwnd_main, so check sequence number as well.
+        if user32.GetClipboardSequenceNumber() != expected_seq and user32.GetClipboardOwner() != hwnd_main:
+            log("Clipboard changed externally — skipping restoration")
+            return
+    elif user32.GetClipboardOwner() != hwnd_main:
+        log("Clipboard changed externally — skipping restoration")
+        return
+    set_clipboard_silent(prev_clip, prev_extra)
 
 def get_clipboard_text():
     """Get current clipboard text."""
@@ -1503,24 +1739,28 @@ def get_clipboard_text():
 
 # --- SendKeys simulation ---
 # INPUT struct must include MOUSEINPUT in union for correct sizeof (40 bytes on x64)
-class _MOUSEINPUT(ctypes.Structure):
-    _fields_ = [("dx", ctypes.c_long), ("dy", ctypes.c_long), ("mouseData", wt.DWORD),
-                ("dwFlags", wt.DWORD), ("time", wt.DWORD), ("dwExtraInfo", ULONG_PTR)]
+if sys.platform == "win32":
+    class _MOUSEINPUT(ctypes.Structure):
+        _fields_ = [("dx", ctypes.c_long), ("dy", ctypes.c_long), ("mouseData", wt.DWORD),
+                    ("dwFlags", wt.DWORD), ("time", wt.DWORD), ("dwExtraInfo", ULONG_PTR)]
 
-class _KEYBDINPUT(ctypes.Structure):
-    _fields_ = [("wVk", wt.WORD), ("wScan", wt.WORD), ("dwFlags", wt.DWORD),
-                ("time", wt.DWORD), ("dwExtraInfo", ULONG_PTR)]
+    class _KEYBDINPUT(ctypes.Structure):
+        _fields_ = [("wVk", wt.WORD), ("wScan", wt.WORD), ("dwFlags", wt.DWORD),
+                    ("time", wt.DWORD), ("dwExtraInfo", ULONG_PTR)]
 
-class _HARDWAREINPUT(ctypes.Structure):
-    _fields_ = [("uMsg", wt.DWORD), ("wParamL", wt.WORD), ("wParamH", wt.WORD)]
+    class _HARDWAREINPUT(ctypes.Structure):
+        _fields_ = [("uMsg", wt.DWORD), ("wParamL", wt.WORD), ("wParamH", wt.WORD)]
 
-class _INPUT_UNION(ctypes.Union):
-    _fields_ = [("mi", _MOUSEINPUT), ("ki", _KEYBDINPUT), ("hi", _HARDWAREINPUT)]
+    class _INPUT_UNION(ctypes.Union):
+        _fields_ = [("mi", _MOUSEINPUT), ("ki", _KEYBDINPUT), ("hi", _HARDWAREINPUT)]
 
-class INPUT(ctypes.Structure):
-    _fields_ = [("type", wt.DWORD), ("union", _INPUT_UNION)]
+    class INPUT(ctypes.Structure):
+        _fields_ = [("type", wt.DWORD), ("union", _INPUT_UNION)]
+else:
+    INPUT = None
 
 INPUT_KEYBOARD = 1
+KEYEVENTF_EXTENDEDKEY = 0x0001
 KEYEVENTF_KEYUP = 0x0002
 KEYEVENTF_UNICODE = 0x0004
 VK_CONTROL = 0x11
@@ -1581,20 +1821,27 @@ def send_keys(keys):
                 log(f"SendInput: only {sent}/4 events injected (UIPI or blocked)")
             time.sleep(0.01)
 
+def _deselect_field(expected_hwnd):
+    """Collapse a Ctrl+A selection with Right Arrow so the next keystroke doesn't wipe the field."""
+    if expected_hwnd and user32.GetForegroundWindow() == expected_hwnd and not _user_modifiers_down():
+        inputs_deselect = (INPUT * 2)(
+            _make_key(VK_RIGHT, KEYEVENTF_EXTENDEDKEY),
+            _make_key(VK_RIGHT, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP),
+        )
+        user32.SendInput(2, ctypes.byref(inputs_deselect), ctypes.sizeof(INPUT))
+
 def _replace_last_char(ch, expected_hwnd):
     """Replace the last character in the focused field using Shift+Left + Unicode input.
     No clipboard needed, no selection flash. All events sent atomically."""
     if user32.GetForegroundWindow() != expected_hwnd or _user_modifiers_down():
         return False
     code = ord(ch)
-    inp = INPUT()
-    inp.type = INPUT_KEYBOARD
 
     inputs = (INPUT * 6)(
-        _make_key(VK_SHIFT),                            # Shift down
-        _make_key(VK_LEFT),                             # Left down (selects 1 char back)
-        _make_key(VK_LEFT, KEYEVENTF_KEYUP),            # Left up
-        _make_key(VK_SHIFT, KEYEVENTF_KEYUP),           # Shift up
+        _make_key(VK_SHIFT),                                               # Shift down
+        _make_key(VK_LEFT, KEYEVENTF_EXTENDEDKEY),                         # Left down (selects 1 char back)
+        _make_key(VK_LEFT, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP),       # Left up
+        _make_key(VK_SHIFT, KEYEVENTF_KEYUP),                              # Shift up
     )
     # Unicode char down (replaces selection)
     inputs[4].type = INPUT_KEYBOARD
@@ -1616,6 +1863,25 @@ def _replace_last_char(ch, expected_hwnd):
         log(f"SendInput (_replace_last_char): only {sent}/6 events injected")
     return sent == 6
 
+# Trailing whitespace / invisible characters that rich-text and WebView2/contenteditable
+# editors (WhatsApp, Lexical, Draft.js, Slack, Teams, Word) append when copying via Ctrl+A+C.
+_FIELD_TRAILING_NOISE = "\r\n\t \u00a0\u200b\u200c\u200d\ufeff\u2060"
+
+def _extract_trigger_from_field(full_text, trigger_full, *, case_insensitive=False):
+    """Check whether `trigger_full` sits at the end of `full_text` (ignoring trailing
+    editor-added newlines/spaces/zero-width chars). Returns (matched, text_before)."""
+    if not full_text or not trigger_full:
+        return False, full_text or ""
+    trimmed = full_text.rstrip(_FIELD_TRAILING_NOISE)
+    matched = (
+        trimmed.lower().endswith(trigger_full.lower())
+        if case_insensitive
+        else trimmed.endswith(trigger_full)
+    )
+    if not matched:
+        return False, full_text
+    return True, trimmed[:-len(trigger_full)]
+
 # --- Grab text from active field ---
 def grab_field_text():
     """Ctrl+A, Ctrl+C, wait for clipboard change via sequence number.
@@ -1624,6 +1890,10 @@ def grab_field_text():
     file drop, ...) snapshotted so callers can restore them later."""
     prev = get_clipboard_text()
     prev_extra = _snapshot_nontext_clipboard()
+
+    # Give the target app's UI/DOM queue a moment to commit the triggering keystroke
+    # before injecting Ctrl+A (Raw Input delivers WM_INPUT in parallel with WebView2/Chromium).
+    time.sleep(0.03)
 
     # Attach our thread to the foreground window's input queue
     fg = user32.GetForegroundWindow()
@@ -1667,20 +1937,15 @@ def grab_field_text():
             user32.AttachThreadInput(our_tid, fg_tid, False)
 
     # Timed out waiting for clipboard — deselect to prevent data loss if user types next
-    if user32.GetForegroundWindow() == fg:
-        inputs_deselect = (INPUT * 2)(
-            _make_key(VK_RIGHT),
-            _make_key(VK_RIGHT, KEYEVENTF_KEYUP),
-        )
-        user32.SendInput(2, ctypes.byref(inputs_deselect), ctypes.sizeof(INPUT))
+    _deselect_field(fg)
     return None, prev, prev_extra
 
 # --- Paste text into active field ---
-def paste_text(text):
+def paste_text(text, expected_hwnd=None):
     """Select all and paste text into the active field. Returns True on success.
-    Uses proven timing: 100ms pre-paste delay, 10ms between key events."""
+    If `expected_hwnd` is given, refuses to inject keys if focus moved elsewhere."""
     fg = user32.GetForegroundWindow()
-    if not fg:
+    if not fg or (expected_hwnd is not None and fg != expected_hwnd):
         return False
     fg_tid = user32.GetWindowThreadProcessId(fg, None)
     our_tid = kernel32.GetCurrentThreadId()
@@ -1707,14 +1972,18 @@ def paste_text(text):
     finally:
         if attached:
             user32.AttachThreadInput(our_tid, fg_tid, False)
+
 # --- Retry paste (ensures text gets into the field even if clipboard is contested) ---
-def _retry_paste(text, max_retries=5):
+def _retry_paste(text, max_retries=5, expected_hwnd=None):
     """Attempt to paste text, retrying if clipboard is locked."""
     for i in range(max_retries):
         if abort_event.is_set():
             log("Paste retry aborted — user is typing")
             return False
-        if paste_text(text):
+        if expected_hwnd is not None and user32.GetForegroundWindow() != expected_hwnd:
+            log("Paste retry aborted — window lost focus")
+            return False
+        if paste_text(text, expected_hwnd=expected_hwnd):
             return True
         log(f"Retry paste attempt {i+1}/{max_retries} failed")
         time.sleep(0.1)  # Wait a bit for clipboard to free up
@@ -1729,28 +1998,34 @@ def do_transform(trigger_name, prompt):
     hwnd = user32.GetForegroundWindow()
     trigger_full = prefix + trigger_name
     prev_clip = None
+    prev_extra = []
+    restore_prev = True
+    we_wrote_clipboard = False
+    grab_seq = None
 
     try:
         full_text, prev_clip, prev_extra = grab_field_text()
+        grab_seq = user32.GetClipboardSequenceNumber()
         if not full_text or not full_text.strip():
             log("No text captured")
-            # Reading the field is the app's most failure-prone step (Chromium fields, a
-            # contested clipboard, the 1s timeout). Staying silent here made the app look
-            # simply broken; the sibling workers already notify for the same condition.
-            # The grab emptied the clipboard for its sequence baseline, so restore both
-            # the user's text and any non-text content (image, file drop) before bailing.
-            if prev_clip is not None or prev_extra:
-                set_clipboard_silent(prev_clip or "", prev_extra)
             _notify_debounced("Could not read the text in this field.", NIIF_WARNING)
             return
 
-        # Strip trigger (case-insensitive for translate:XX)
-        input_text = full_text
-        if input_text.lower().endswith(trigger_full.lower()):
-            input_text = input_text[:-len(trigger_full)].rstrip()
+        # Strip trigger from the end of the field (tolerating trailing newlines/zero-width
+        # chars from rich-text/WebView2 editors, case-insensitive for translate:XX).
+        matched, before = _extract_trigger_from_field(
+            full_text, trigger_full, case_insensitive=trigger_name.startswith("translate:")
+        )
+        if not matched:
+            log("Transform: trigger not at end of field, leaving text unchanged")
+            _deselect_field(hwnd)
+            _notify_debounced(f"{prefix}{trigger_name} only works at the end of the text.", NIIF_WARNING)
+            return
 
+        input_text = before.rstrip()
         if not input_text.strip():
             log("Empty after stripping trigger")
+            _deselect_field(hwnd)
             _notify_debounced("No text to transform - type something before the trigger.", NIIF_INFO)
             return
 
@@ -1798,10 +2073,10 @@ def do_transform(trigger_name, prompt):
         last_frame_time = 0.0
         spinner_active = False  # True once frame 0 paste succeeds
 
-        # Frame 0: paste text+spinner into the EXISTING selection from grab_field_text
-        # Key insight: grab_field_text did Ctrl+A+Ctrl+C, so text is still selected.
-        # We only need Ctrl+V (no Ctrl+A) — eliminates the Chromium Ctrl+A race.
-        if spinner_mode != "off" and user32.GetForegroundWindow() == hwnd and _wait_modifiers_released(0.5):
+        # Frame 0: paste text+spinner into the EXISTING selection from grab_field_text.
+        # Never inject Frame 0 if the user already started typing/cancelling (abort_event).
+        if spinner_mode != "off" and not abort_event.is_set() \
+                and user32.GetForegroundWindow() == hwnd and _wait_modifiers_released(0.5):
             # static mode shows a fixed "[Processing...]" label (never animated);
             # animated mode starts on frame 0 of the spinner glyph cycle
             if spinner_mode == "static":
@@ -1809,11 +2084,12 @@ def do_transform(trigger_name, prompt):
             else:
                 spinner_text = input_text + " " + spinner_frames[0]
             if set_clipboard_silent(spinner_text):
+                we_wrote_clipboard = True
                 seq_after = user32.GetClipboardSequenceNumber()
                 # Verify clipboard is still ours (not stolen by another app)
                 time.sleep(0.01)
-                if user32.GetClipboardSequenceNumber() == seq_after and user32.GetForegroundWindow() == hwnd \
-                        and not _user_modifiers_down():
+                if not abort_event.is_set() and user32.GetClipboardSequenceNumber() == seq_after \
+                        and user32.GetForegroundWindow() == hwnd and not _user_modifiers_down():
                     # Paste only (Ctrl+V) — text is already selected
                     inputs_paste = (INPUT * 4)(
                         _make_key(VK_CONTROL),
@@ -1831,7 +2107,7 @@ def do_transform(trigger_name, prompt):
                     else:
                         log(f"Spinner frame 0: SendInput failed ({sent}/4)")
                 else:
-                    log("Spinner frame 0: clipboard stolen — silent mode")
+                    log("Spinner frame 0: aborted or clipboard stolen — silent mode")
             else:
                 log("Spinner frame 0: set_clipboard failed — silent mode")
 
@@ -1854,7 +2130,9 @@ def do_transform(trigger_name, prompt):
                 # CRITICAL: never inject keystrokes here. SendInput targets the
                 # NEW foreground window and would overwrite its content.
                 log("Window changed, waiting silently")
-                done_event.wait(timeout=MAX_SPINNER_SECONDS)
+                remaining = max(0.0, MAX_SPINNER_SECONDS - (time.time() - spinner_start))
+                if not done_event.wait(timeout=remaining):
+                    timed_out = True
                 break
 
             # Animate only when active, in animated mode, and on schedule
@@ -1874,7 +2152,9 @@ def do_transform(trigger_name, prompt):
                     else:
                         # Failed: freeze animation, wait silently (never fall back to paste_text)
                         log("Spinner frozen: _replace_last_char failed")
-                        done_event.wait(timeout=MAX_SPINNER_SECONDS - (time.time() - spinner_start))
+                        remaining = max(0.0, MAX_SPINNER_SECONDS - (time.time() - spinner_start))
+                        if not done_event.wait(timeout=remaining):
+                            timed_out = True
                         break
 
             done_event.wait(timeout=0.15)
@@ -1900,32 +2180,37 @@ def do_transform(trigger_name, prompt):
                 log("Timed-out transform: user resumed typing, result to clipboard")
                 if result:
                     if set_clipboard_silent(result):
+                        we_wrote_clipboard = True
                         _notify_debounced("You kept typing - result copied to clipboard instead.", NIIF_INFO)
                     else:
                         _notify_debounced("You kept typing, and the result could not be saved to the clipboard.", NIIF_ERROR)
+                    restore_prev = False
                 else:
                     _notify_debounced(error_reason or "Transform failed.", NIIF_ERROR)
-                prev_clip = None
             elif result:
                 if user32.GetForegroundWindow() == hwnd:
                     time.sleep(0.05)
-                    if not _retry_paste(result):
+                    we_wrote_clipboard = True
+                    if not _retry_paste(result, expected_hwnd=hwnd):
                         if set_clipboard_silent(result):
                             log("Timed-out paste failed — result placed on clipboard")
                             _notify_debounced("Paste failed. Result copied to clipboard.", NIIF_WARNING)
                         else:
                             _notify_debounced("Could not insert the result. Try again.", NIIF_ERROR)
-                        prev_clip = None
+                        restore_prev = False
                 else:
                     if set_clipboard_silent(result):
+                        we_wrote_clipboard = True
                         _notify_debounced("Window lost focus - result copied to clipboard.", NIIF_INFO)
                     else:
                         _notify_debounced("Window lost focus and the result could not be saved to the clipboard.", NIIF_ERROR)
-                    prev_clip = None
+                    restore_prev = False
             else:
-                # API failed — restore original text (remove spinner glyph)
-                log("Timed-out transform: API returned nothing — restoring original text")
-                _retry_paste(input_text)
+                # API failed — restore original text ONLY if original window still has focus
+                log("Timed-out transform: API returned nothing")
+                if user32.GetForegroundWindow() == hwnd:
+                    we_wrote_clipboard = True
+                    _retry_paste(input_text, expected_hwnd=hwnd)
                 _notify_debounced(error_reason or "Transform failed.", NIIF_ERROR)
         elif aborted:
             # Never overwrite a field after the user has resumed typing. A spinner glyph may
@@ -1937,21 +2222,23 @@ def do_transform(trigger_name, prompt):
             if result:
                 # Don't claim the clipboard holds the result unless the write succeeded.
                 if set_clipboard_silent(result):
+                    we_wrote_clipboard = True
                     log("Result placed on clipboard (user was typing)")
                     _notify_debounced("You kept typing - result copied to clipboard instead.", NIIF_INFO)
                 else:
                     log("Result could not be placed on clipboard")
                     _notify_debounced("You kept typing, and the result could not be saved to the clipboard.", NIIF_ERROR)
+                # Leave result on clipboard for user to paste (do not restore prev_clip/prev_extra)
+                restore_prev = False
             else:
                 log("API returned nothing after abort")
                 _notify_debounced(error_holder[0] or "Transform failed.", NIIF_ERROR)
-            # Don't restore prev_clip — leave result on clipboard for user to paste
-            prev_clip = None
         elif user32.GetForegroundWindow() == hwnd:
             # Small delay to ensure last spinner paste settled
             time.sleep(0.05)
             if result:
-                if not _retry_paste(result):
+                we_wrote_clipboard = True
+                if not _retry_paste(result, expected_hwnd=hwnd):
                     # Paste failed — put result on clipboard so user can paste manually
                     if set_clipboard_silent(result):
                         log("Paste failed — result placed on clipboard")
@@ -1959,15 +2246,18 @@ def do_transform(trigger_name, prompt):
                     else:
                         log("Paste failed and clipboard write failed")
                         _notify_debounced("Could not insert the result. Try again.", NIIF_ERROR)
-                    prev_clip = None
+                    restore_prev = False
             else:
                 # API failed — restore original text (remove spinner)
                 log("API returned nothing — restoring original text")
-                _retry_paste(input_text)
+                we_wrote_clipboard = True
+                _retry_paste(input_text, expected_hwnd=hwnd)
                 _notify_debounced(error_reason or "Transform failed.", NIIF_ERROR)
         else:
             # Window not focused - put result on clipboard for manual paste
             clip_ok = set_clipboard_silent(result if result else input_text)
+            if clip_ok:
+                we_wrote_clipboard = True
             log(f"Result on clipboard (window not focused), ok={clip_ok}")
             if not result:
                 _notify_debounced(error_reason or "Transform failed.", NIIF_ERROR)
@@ -1976,19 +2266,17 @@ def do_transform(trigger_name, prompt):
                 _notify_debounced("Window lost focus - result copied to clipboard.", NIIF_INFO)
             else:
                 _notify_debounced("Window lost focus and the result could not be saved to the clipboard.", NIIF_ERROR)
-            # Don't restore prev_clip — leave result available
-            prev_clip = None
+            # Leave result available on clipboard (do not restore prev_clip/prev_extra)
+            restore_prev = False
     finally:
-        # Only restore prev_clip if the clipboard still belongs to us. An external
-        # copy changes the owner, and that fresh content must never be clobbered.
-        # Sequence counting is unreliable once non-text formats are restored too,
-        # so ownership is the signal.
-        time.sleep(0.2)
-        if prev_clip is not None or prev_extra:
-            if user32.GetClipboardOwner() == hwnd_main:
-                set_clipboard_silent(prev_clip or "", prev_extra)
-            else:
-                log("Clipboard changed externally — skipping restoration")
+        if restore_prev and (prev_clip is not None or prev_extra):
+            if we_wrote_clipboard:
+                time.sleep(0.2)
+            _restore_clipboard(
+                prev_clip,
+                prev_extra,
+                expected_seq=None if we_wrote_clipboard else grab_seq,
+            )
         processing = False
         log("--- Done ---")
 
@@ -1997,6 +2285,12 @@ def do_undo():
     global processing, last_original_text
     log("--- Undo ---")
 
+    hwnd = user32.GetForegroundWindow()
+    prev_clip = None
+    prev_extra = []
+    we_wrote_clipboard = False
+    grab_seq = None
+
     try:
         if not last_original_text:
             log("Nothing to undo")
@@ -2004,13 +2298,13 @@ def do_undo():
             return
 
         _, prev_clip, prev_extra = grab_field_text()
+        grab_seq = user32.GetClipboardSequenceNumber()
         if abort_event.is_set():
             log("Undo aborted — user is typing")
             _notify_debounced("Cancelled - you were typing.", NIIF_INFO)
-            if prev_clip is not None or prev_extra:
-                set_clipboard_silent(prev_clip or "", prev_extra)
             return
-        if paste_text(last_original_text):
+        we_wrote_clipboard = True
+        if paste_text(last_original_text, expected_hwnd=hwnd):
             # Only discard the undo point once the text is actually back. Clearing it
             # unconditionally destroyed the original on a failed paste, and the next ?undo
             # then reported "Nothing to undo."
@@ -2019,21 +2313,20 @@ def do_undo():
         else:
             log("Undo paste failed — keeping undo state")
             _notify_debounced("Could not undo.", NIIF_ERROR)
-
-        time.sleep(0.2)
-        if prev_clip is not None or prev_extra:
-            # Same owner guard as do_transform: if the user copied something else
-            # during the undo, don't clobber their fresh clipboard content.
-            if user32.GetClipboardOwner() == hwnd_main:
-                set_clipboard_silent(prev_clip or "", prev_extra)
-            else:
-                log("Clipboard changed externally — skipping restoration")
     except Exception as e:
         # Without this the daemon thread dies silently under pythonw (no console, and no
         # log file unless --debug), so the trigger appeared to do nothing at all.
         log(f"Undo failed: {e}")
         _notify_debounced("Could not undo.", NIIF_ERROR)
     finally:
+        if prev_clip is not None or prev_extra:
+            if we_wrote_clipboard:
+                time.sleep(0.2)
+            _restore_clipboard(
+                prev_clip,
+                prev_extra,
+                expected_seq=None if we_wrote_clipboard else grab_seq,
+            )
         processing = False
 
 # --- Clipboard commands ---
@@ -2041,48 +2334,48 @@ def do_clipboard_command(command):
     global processing, internal_clipboard, last_original_text
     log(f"--- Clipboard: ?{command} ---")
 
+    hwnd = user32.GetForegroundWindow()
+    prev_clip = None
+    prev_extra = []
+    we_wrote_clipboard = False
+    grab_seq = None
+
     try:
         trigger_full = prefix + command
         full_text, prev_clip, prev_extra = grab_field_text()
+        grab_seq = user32.GetClipboardSequenceNumber()
 
         if not full_text:
             log("No text captured")
             _notify_debounced("Could not read the text in this field.", NIIF_WARNING)
-            # grab_field_text() empties the clipboard to get a sequence-number baseline, so
-            # returning without restoring left the user holding an empty clipboard.
-            if prev_clip is not None or prev_extra:
-                set_clipboard_silent(prev_clip or "", prev_extra)
             return
 
-        # The trigger must be the last thing in the field. grab_field_text() selects all, so
-        # full_text is the WHOLE field; without this guard ?cut replaced the entire field with
-        # "" (and still toasted success) when the trigger sat mid-text.
-        if not full_text.endswith(trigger_full):
+        # The trigger must be the last thing in the field (ignoring trailing editor newlines/ZWS).
+        matched, before = _extract_trigger_from_field(full_text, trigger_full)
+        if not matched:
             log("Clipboard command: trigger not at end of field, leaving text unchanged")
+            _deselect_field(hwnd)
             _notify_debounced(f"{prefix}{command} only works at the end of the text.", NIIF_WARNING)
-            if prev_clip is not None or prev_extra:
-                set_clipboard_silent(prev_clip or "", prev_extra)
             return
-        text_before = full_text[:-len(trigger_full)].rstrip()
+        text_before = before.rstrip()
 
         # The paste below replaces the field. If the user started typing after the grab,
         # pasting would destroy their keystrokes — abort like do_transform does.
         if abort_event.is_set():
             log("Clipboard command aborted — user is typing")
             _notify_debounced("Cancelled - you were typing.", NIIF_INFO)
-            if prev_clip is not None or prev_extra:
-                set_clipboard_silent(prev_clip or "", prev_extra)
             return
 
         # Record the undo point so ?undo restores the text this command replaces.
         last_original_text = text_before
+        we_wrote_clipboard = True
 
         if command == "copy":
             if not text_before.strip():
-                paste_text(text_before)
+                paste_text(text_before, expected_hwnd=hwnd)
                 log("Nothing to copy")
                 _notify_debounced("Nothing to copy.", NIIF_INFO)
-            elif paste_text(text_before):
+            elif paste_text(text_before, expected_hwnd=hwnd):
                 internal_clipboard = text_before
                 log(f"Copied: {len(text_before)} chars")
                 _notify_debounced(f"Copied - use {prefix}paste to insert it.", NIIF_INFO)
@@ -2091,10 +2384,10 @@ def do_clipboard_command(command):
                 _notify_debounced(f"{prefix}copy failed.", NIIF_ERROR)
         elif command == "cut":
             if not text_before.strip():
-                paste_text(text_before)
+                paste_text(text_before, expected_hwnd=hwnd)
                 log("Nothing to cut")
                 _notify_debounced("Nothing to cut.", NIIF_INFO)
-            elif paste_text(""):
+            elif paste_text("", expected_hwnd=hwnd):
                 internal_clipboard = text_before
                 log(f"Cut: {len(text_before)} chars")
                 _notify_debounced(f"Cut - use {prefix}paste to insert it.", NIIF_INFO)
@@ -2103,37 +2396,43 @@ def do_clipboard_command(command):
                 log("Cut failed: could not update the field")
                 _notify_debounced(f"{prefix}cut failed.", NIIF_ERROR)
         elif command == "paste":
-            clip_text = internal_clipboard if internal_clipboard else get_clipboard_text()
+            # Use prev_clip (the user's clipboard BEFORE grab_field_text clobbered it via Ctrl+C),
+            # never get_clipboard_text() which currently holds full_text + trigger.
+            clip_text = internal_clipboard if internal_clipboard else prev_clip
             if clip_text:
-                if paste_text(text_before + clip_text):
+                if paste_text(text_before + clip_text, expected_hwnd=hwnd):
                     log("Pasted")
                 else:
                     log("Paste failed")
                     _notify_debounced(f"{prefix}paste failed.", NIIF_ERROR)
             else:
-                paste_text(text_before)
+                paste_text(text_before, expected_hwnd=hwnd)
                 log("Nothing to paste")
                 _notify_debounced("Clipboard is empty.", NIIF_INFO)
         elif command == "replace":
-            clip_text = internal_clipboard if internal_clipboard else get_clipboard_text()
+            clip_text = internal_clipboard if internal_clipboard else prev_clip
             if clip_text:
-                if paste_text(clip_text):
+                if paste_text(clip_text, expected_hwnd=hwnd):
                     log("Replaced")
                 else:
                     log("Replace failed")
                     _notify_debounced(f"{prefix}replace failed.", NIIF_ERROR)
             else:
-                paste_text(text_before)
+                paste_text(text_before, expected_hwnd=hwnd)
                 log("Nothing to replace")
                 _notify_debounced("Clipboard is empty.", NIIF_INFO)
-
-        time.sleep(0.2)
-        if prev_clip is not None or prev_extra:
-            set_clipboard_silent(prev_clip or "", prev_extra)
     except Exception as e:
         log(f"Clipboard command failed: {e}")
         _notify_debounced("Clipboard operation failed.", NIIF_ERROR)
     finally:
+        if prev_clip is not None or prev_extra:
+            if we_wrote_clipboard:
+                time.sleep(0.2)
+            _restore_clipboard(
+                prev_clip,
+                prev_extra,
+                expected_seq=None if we_wrote_clipboard else grab_seq,
+            )
         processing = False
 
 # --- Replacer commands ---
@@ -2141,33 +2440,31 @@ def do_replacer(trigger_name, cmd_type, value):
     global processing, last_original_text
     log(f"--- Replacer ({cmd_type}): ?{trigger_name} ---")
 
+    hwnd = user32.GetForegroundWindow()
+    prev_clip = None
+    prev_extra = []
+    restore_prev = True
+    we_wrote_clipboard = False
+    grab_seq = None
+
     try:
         trigger_full = prefix + trigger_name
         full_text, prev_clip, prev_extra = grab_field_text()
+        grab_seq = user32.GetClipboardSequenceNumber()
 
         if not full_text:
             log("No text captured")
             _notify_debounced("Could not read the text in this field.", NIIF_WARNING)
-            # grab_field_text() empties the clipboard for its sequence baseline, so returning
-            # without restoring left the user holding an empty clipboard.
-            if prev_clip is not None or prev_extra:
-                set_clipboard_silent(prev_clip or "", prev_extra)
             return
 
-        # The trigger must be at the end of the captured text. grab_field_text() does a
-        # select-all, so full_text is the WHOLE field — without this guard a trigger that
-        # isn't the last thing in a multi-line field left `before` empty and the paste
-        # below replaced the entire field with just the replacement.
-        # grab_field_text() leaves the field itself untouched, so the safe action is to
-        # do nothing but put the user's clipboard back.
-        if not full_text.endswith(trigger_full):
+        # The trigger must be at the end of the captured text (ignoring trailing editor
+        # newlines/zero-width chars from WhatsApp/WebView2/contenteditable fields).
+        matched, before = _extract_trigger_from_field(full_text, trigger_full)
+        if not matched:
             log("Replacer: trigger not at end of field, leaving text unchanged")
+            _deselect_field(hwnd)
             _notify_debounced(f"{prefix}{trigger_name} only works at the end of the text.", NIIF_WARNING)
-            if prev_clip is not None or prev_extra:
-                set_clipboard_silent(prev_clip or "", prev_extra)
             return
-
-        before = full_text[:-len(trigger_full)]
 
         # Record the undo point so ?undo restores this exact text after the replacement.
         last_original_text = before.rstrip()
@@ -2175,8 +2472,6 @@ def do_replacer(trigger_name, cmd_type, value):
         if abort_event.is_set():
             log("Replacer aborted — user is typing")
             _notify_debounced("Cancelled - you were typing.", NIIF_INFO)
-            if prev_clip is not None or prev_extra:
-                set_clipboard_silent(prev_clip or "", prev_extra)
             return
 
         replacement = ""
@@ -2190,7 +2485,7 @@ def do_replacer(trigger_name, cmd_type, value):
                 with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
                     proc = subprocess.Popen(
                         value, shell=True, stdout=stdout, stderr=stderr,
-                        creationflags=subprocess.CREATE_NO_WINDOW,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                     )
                     try:
                         proc.wait(timeout=3)
@@ -2201,7 +2496,7 @@ def do_replacer(trigger_name, cmd_type, value):
                         try:
                             subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
                                            capture_output=True, timeout=5, check=False,
-                                           creationflags=subprocess.CREATE_NO_WINDOW)
+                                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                         except Exception:
                             proc.kill()
                         proc.wait()
@@ -2229,15 +2524,34 @@ def do_replacer(trigger_name, cmd_type, value):
             if abort_event.is_set():
                 log("Replacer: user typed during execution; preserving field and copying result")
                 if set_clipboard_silent(replacement):
+                    we_wrote_clipboard = True
                     _notify_debounced("You kept typing - replacement copied to clipboard instead.", NIIF_INFO)
                 else:
                     _notify_debounced("You kept typing; replacement could not be saved.", NIIF_ERROR)
+                restore_prev = False
+            elif user32.GetForegroundWindow() != hwnd:
+                log("Replacer: window lost focus during execution; copying result")
+                if set_clipboard_silent(replacement):
+                    we_wrote_clipboard = True
+                    _notify_debounced("Window lost focus - replacement copied to clipboard.", NIIF_INFO)
+                else:
+                    _notify_debounced("Window lost focus; replacement could not be saved.", NIIF_ERROR)
+                restore_prev = False
             else:
-                paste_text(before + replacement)
-                log(f"Replaced with: {len(replacement)} chars")
+                we_wrote_clipboard = True
+                if paste_text(before + replacement, expected_hwnd=hwnd):
+                    log(f"Replaced with: {len(replacement)} chars")
+                else:
+                    if set_clipboard_silent(replacement):
+                        _notify_debounced("Paste failed. Replacement copied to clipboard.", NIIF_WARNING)
+                    else:
+                        _notify_debounced(f"{prefix}{trigger_name} failed to paste.", NIIF_ERROR)
+                    restore_prev = False
         else:
-            # Failure - restore text without trigger
-            paste_text(before.rstrip() if before else (full_text or ""))
+            # Failure - restore text without trigger (only if still focused and not aborted)
+            if not abort_event.is_set() and user32.GetForegroundWindow() == hwnd:
+                we_wrote_clipboard = True
+                paste_text(before.rstrip() if before else (full_text or ""), expected_hwnd=hwnd)
             log("Replacer failed, restored text")
             # A shell replacer that times out, crashes or isn't on PATH used to restore the
             # text silently, indistinguishable from success with empty output.
@@ -2247,14 +2561,18 @@ def do_replacer(trigger_name, cmd_type, value):
                 _notify_debounced(f"{prefix}{trigger_name} failed: {_redact_secrets(shell_error)}", NIIF_ERROR)
             else:
                 _notify_debounced(f"{prefix}{trigger_name} produced no text.", NIIF_WARNING)
-
-        time.sleep(0.2)
-        if prev_clip is not None or prev_extra:
-            set_clipboard_silent(prev_clip or "", prev_extra)
     except Exception as e:
         log(f"Replacer failed: {e}")
         _notify_debounced(f"{prefix}{trigger_name} failed.", NIIF_ERROR)
     finally:
+        if restore_prev and (prev_clip is not None or prev_extra):
+            if we_wrote_clipboard:
+                time.sleep(0.2)
+            _restore_clipboard(
+                prev_clip,
+                prev_extra,
+                expected_seq=None if we_wrote_clipboard else grab_seq,
+            )
         processing = False
 
 # --- Trigger handler ---
@@ -2272,17 +2590,17 @@ def handle_trigger(trigger_name):
         if trigger_name == "undo":
             threading.Thread(target=do_undo, daemon=True).start()
         elif trigger_name in ("copy", "cut", "paste", "replace"):
-            threading.Thread(target=lambda: do_clipboard_command(trigger_name), daemon=True).start()
+            threading.Thread(target=do_clipboard_command, args=(trigger_name,), daemon=True).start()
         elif trigger_name.startswith("translate:"):
             lang = trigger_name[10:]
             prompt = f"Translate this text to {lang}. Return only the translated text."
-            threading.Thread(target=lambda: do_transform(trigger_name, prompt), daemon=True).start()
+            threading.Thread(target=do_transform, args=(trigger_name, prompt), daemon=True).start()
         elif trigger_name in commands:
             cmd = commands[trigger_name]
             if cmd["type"] in ("replacer-text", "replacer-shell"):
-                threading.Thread(target=lambda: do_replacer(trigger_name, cmd["type"], cmd["value"]), daemon=True).start()
+                threading.Thread(target=do_replacer, args=(trigger_name, cmd["type"], cmd["value"]), daemon=True).start()
             else:
-                threading.Thread(target=lambda: do_transform(trigger_name, cmd["prompt"]), daemon=True).start()
+                threading.Thread(target=do_transform, args=(trigger_name, cmd["prompt"]), daemon=True).start()
         else:
             log(f"Unknown trigger: {trigger_name}")
             processing = False
@@ -2291,50 +2609,70 @@ def handle_trigger(trigger_name):
         processing = False
 
 # --- Raw Input keystroke processing ---
+_MODIFIER_ALL_VKS = frozenset((0x10, 0x11, 0x12, 0x5B, 0x5C, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5))
+
 def process_keystroke(vkey, scan_code):
     try:
         _process_keystroke_inner(vkey, scan_code)
     except Exception as e:
         log(f"ERROR in process_keystroke: {e}")
-        keystroke_buffer.clear()
+        with _buffer_lock:
+            keystroke_buffer.clear()
 
 def _process_keystroke_inner(vkey, scan_code):
     global last_fg_hwnd, last_keystroke_time, last_typed_vkey, last_typed_vkey_time
 
+    # Fast exit on bare modifier keys (Shift, Ctrl, Alt, Win): they produce no characters,
+    # shouldn't abort transforms, and skipping them avoids ~12 Win32 calls per press.
+    if vkey in _MODIFIER_ALL_VKS:
+        return
+
     # Clear buffer on window change (prevents cross-app trigger firing)
     current_fg = user32.GetForegroundWindow()
-    if current_fg != last_fg_hwnd:
-        keystroke_buffer.clear()
-        last_fg_hwnd = current_fg
-
-    # Clear buffer on idle gap (catches mouse-click field switches within same window)
     now = time.time()
-    if keystroke_buffer and (now - last_keystroke_time) > BUFFER_IDLE_TIMEOUT:
-        keystroke_buffer.clear()
-    last_keystroke_time = now
+    with _buffer_lock:
+        if current_fg != last_fg_hwnd:
+            keystroke_buffer.clear()
+            last_fg_hwnd = current_fg
+
+        # Clear buffer on idle gap (catches mouse-click field switches within same window)
+        if keystroke_buffer and (now - last_keystroke_time) > BUFFER_IDLE_TIMEOUT:
+            keystroke_buffer.clear()
+        last_keystroke_time = now
+
+    # While a transform is running, ignore key auto-repeat of the trigger's final key.
+    # Windows repeats a held key's WM_KEYDOWNs ~30-500ms apart; holding the trigger's last
+    # char (e.g. 'x' in ?fix) would otherwise abort the transform and steal the result.
+    if processing and vkey == last_typed_vkey and (now - last_typed_vkey_time) < 0.6:
+        return
 
     # Backspace
     if vkey == 0x08:
-        if keystroke_buffer:
-            keystroke_buffer.pop()
+        with _buffer_lock:
+            if keystroke_buffer:
+                keystroke_buffer.pop()
+        if processing and not abort_event.is_set():
+            abort_event.set()
+            log("User pressed Backspace during processing — aborting")
         return
 
-    # While a transform is running, ignore key auto-repeat. Windows repeats a held key's
-    # WM_KEYDOWNs (raw input included) ~30-500ms apart; holding the trigger's last char
-    # (e.g. the 'x' in ?fix) would otherwise abort the transform and steal the result to
-    # the clipboard. A genuinely new key is a different vkey and still aborts normally.
-    if processing and vkey == last_typed_vkey and (time.time() - last_typed_vkey_time) < 0.6:
+    # Enter/Escape/Tab/Delete - clear buffer and abort active transform if running
+    if vkey in (0x0D, 0x1B, 0x09, 0x2E):
+        with _buffer_lock:
+            keystroke_buffer.clear()
+        if processing and not abort_event.is_set():
+            abort_event.set()
+            log(f"User pressed control/edit key (0x{vkey:02X}) during processing — aborting")
         return
 
-    # Enter/Escape/Tab - clear buffer
-    if vkey in (0x0D, 0x1B, 0x09):
-        keystroke_buffer.clear()
-        return
-
-    # Navigation keys - clear buffer (user moved cursor, trigger context lost)
+    # Navigation keys - clear buffer (user moved cursor, trigger context lost) and abort if running
     if vkey in (0x25, 0x26, 0x27, 0x28, 0x21, 0x22, 0x23, 0x24):
         # Left, Up, Right, Down, PgUp, PgDn, End, Home
-        keystroke_buffer.clear()
+        with _buffer_lock:
+            keystroke_buffer.clear()
+        if processing and not abort_event.is_set():
+            abort_event.set()
+            log(f"User pressed navigation key (0x{vkey:02X}) during processing — aborting")
         return
 
     # Convert VKey to character
@@ -2342,23 +2680,27 @@ def _process_keystroke_inner(vkey, scan_code):
 
     # Patch modifier states with GetAsyncKeyState — our thread's GetKeyboardState
     # doesn't reflect the foreground app's real modifier state since we never have focus
-    for mod_vk in (VK_SHIFT, VK_CONTROL, 0x12, 0xA0, 0xA1, 0xA2, 0xA3):
-        # VK_SHIFT, VK_CONTROL, VK_MENU(Alt), LShift, RShift, LCtrl, RCtrl
+    for mod_vk in (VK_SHIFT, VK_CONTROL, 0x12, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5):
+        # Shift, Ctrl, Alt, L/R Shift, L/R Ctrl, L/R Alt (needed for AltGr)
         if user32.GetAsyncKeyState(mod_vk) & 0x8000:
             key_state[mod_vk] = 0x80
         else:
             key_state[mod_vk] = 0
-    # Also patch CapsLock toggle state
-    caps_state = user32.GetAsyncKeyState(0x14)  # VK_CAPITAL
+    # CapsLock toggle state: GetKeyState bit 0 is the real toggle state (GetAsyncKeyState
+    # bit 0 is a self-clearing "pressed since last call" latch, NOT toggle state).
+    caps_state = user32.GetKeyState(0x14)  # VK_CAPITAL
     key_state[0x14] = 0x01 if (caps_state & 0x0001) else 0x00
 
-    # Skip chars while Ctrl is held (our own SendInput or user shortcut)
-    if key_state[VK_CONTROL] & 0x80:
+    # Skip Ctrl+key shortcuts (but allow AltGr = Ctrl+Alt on European keyboard layouts).
+    # If the user presses a Ctrl+key shortcut (e.g. Ctrl+Z) during processing, abort cleanly.
+    if (key_state[VK_CONTROL] & 0x80) and not (key_state[0x12] & 0x80):
+        if processing and not abort_event.is_set():
+            abort_event.set()
+            log("User pressed Ctrl shortcut during processing — aborting")
         return
 
-    # Get foreground window's keyboard layout
-    fg = user32.GetForegroundWindow()
-    tid = user32.GetWindowThreadProcessId(fg, None)
+    # Reuse `current_fg` instead of calling GetForegroundWindow() a second time.
+    tid = user32.GetWindowThreadProcessId(current_fg, None)
     layout = user32.GetKeyboardLayout(tid)
 
     ret = user32.ToUnicodeEx(vkey, scan_code, key_state, char_buffer, 4, 4, layout)
@@ -2369,43 +2711,53 @@ def _process_keystroke_inner(vkey, scan_code):
         # No translation for this key
         return
 
-    # ret >= 1: one or more characters produced
-    chars = char_buffer.value[:ret] if ret > 1 else char_buffer.value
+    # ret >= 1: slice to exact length `ret` — ToUnicodeEx does not guarantee NUL termination,
+    # so reading `.value` on a reused buffer can pick up stale characters from a prior ret > 1.
+    chars = char_buffer[:ret]
     if not chars:
         return
 
     # Process each character (handles multi-char output from ligatures etc.)
-    for ch in chars:
-        if not ch:
-            continue
+    appended = False
+    cur_prefix = prefix
+    with _buffer_lock:
+        for ch in chars:
+            if not ch or ord(ch) < 32:
+                continue
+            keystroke_buffer.append(ch)
+            appended = True
+        if not appended or not keystroke_buffer:
+            return
+        last_ch = keystroke_buffer[-1]
 
-        # Ignore control characters (from Ctrl+key combos like our own paste_text SendInput)
-        if ord(ch) < 32:
-            continue
+        # If user types during processing, abort the spinner to preserve their input
+        if processing and not abort_event.is_set():
+            abort_event.set()
+            log("User typed during processing — aborting spinner")
+            return
 
-        keystroke_buffer.append(ch)
+        # Fast exit 1: last char cannot end any trigger
+        if last_ch not in trigger_last_chars:
+            return
 
-    # Use last appended character for trigger detection
-    if not keystroke_buffer:
-        return
-    last_ch = keystroke_buffer[-1]
+        # Fast exit 2: unless the prefix's first char is actually present in the bounded
+        # buffer, no trigger can match — skips string join, lock, and full trigger scan on
+        # ~99.9% of all typed letters (even though translate:XX allows all alphanumerics).
+        if cur_prefix and cur_prefix[0] not in keystroke_buffer:
+            return
 
-    # If user types during processing, abort the spinner to preserve their input
-    if processing and not abort_event.is_set():
-        abort_event.set()
-        log("User typed during processing — aborting spinner")
-        return
+        text = "".join(keystroke_buffer)
 
-    # Fast exit: last char not in trigger endings
-    if last_ch not in trigger_last_chars:
-        return
+    # Check triggers against snapshot of trigger table
+    with _config_lock:
+        cur_triggers = trigger_strings
+        cur_translate_prefix = translate_prefix
+        cur_prefix = prefix
 
-    # Check triggers
-    text = "".join(keystroke_buffer)
     best_trigger = None
     best_len = 0
 
-    for name, full in trigger_strings.items():
+    for name, full in cur_triggers.items():
         if text.endswith(full) and len(full) > best_len:
             best_trigger = name
             best_len = len(full)
@@ -2413,44 +2765,66 @@ def _process_keystroke_inner(vkey, scan_code):
     # Check translate:XX pattern — 2-5 char alphanumeric language code, matching Android's
     # rule (open-ended to support ISO 639 variants like "pt-BR" without a hyphen, without
     # maintaining a hardcoded list; the AI model handles invalid codes gracefully).
-    t_idx = text.rfind(translate_prefix)
+    t_idx = text.rfind(cur_translate_prefix)
     if t_idx >= 0:
-        after = text[t_idx + len(translate_prefix):]
+        after = text[t_idx + len(cur_translate_prefix):]
         if 2 <= len(after) <= 5 and all(c.isascii() and c.isalnum() for c in after):
             full_trigger = "translate:" + after.lower()
-            full_len = len(prefix + full_trigger)
+            full_len = len(cur_prefix + full_trigger)
             if full_len > best_len:
                 best_trigger = full_trigger
                 best_len = full_len
 
     if best_trigger and not processing:
-        keystroke_buffer.clear()
+        with _buffer_lock:
+            keystroke_buffer.clear()
         last_typed_vkey = vkey
         last_typed_vkey_time = time.time()
         handle_trigger(best_trigger)
 
 # --- Window procedure ---
 def wnd_proc(hwnd, msg, wparam, lparam):
-
+    global _notify_icon_added, _tray_icon_version
     try:
         if msg == WM_INPUT:
-            dw_size = wt.UINT(0)
-            user32.GetRawInputData(lparam, RID_INPUT, None, ctypes.byref(dw_size), ctypes.sizeof(RAWINPUTHEADER))
-            if dw_size.value > 0:
-                buf = ctypes.create_string_buffer(dw_size.value)
-                if user32.GetRawInputData(lparam, RID_INPUT, buf, ctypes.byref(dw_size), ctypes.sizeof(RAWINPUTHEADER)) == dw_size.value:
-                    raw = ctypes.cast(buf, ctypes.POINTER(RAWINPUT)).contents
-                    if raw.header.dwType == RIM_TYPEKEYBOARD:
-                        # Skip self-generated keystrokes (from our own SendInput)
-                        if raw.keyboard.ExtraInformation == _SELF_INPUT_TAG:
-                            pass
-                        elif raw.keyboard.Message == WM_KEYDOWN or raw.keyboard.Message == WM_SYSKEYDOWN:
-                            process_keystroke(raw.keyboard.VKey, raw.keyboard.MakeCode)
+            # Single-syscall, zero-allocation fast path using pre-allocated 64B buffer
+            # (standard x64 keyboard RAWINPUT is 40 bytes). Falls back only if a device
+            # sends a payload larger than 64 bytes.
+            _raw_input_size.value = _RAW_INPUT_BUF_SIZE
+            ret = user32.GetRawInputData(
+                lparam, RID_INPUT, _raw_input_buf, ctypes.byref(_raw_input_size), _RAWINPUTHEADER_SIZE
+            )
+            if ret != 0xFFFFFFFF and ret >= _RAWINPUT_KEYBOARD_MIN_SIZE:
+                raw = _raw_input_ptr.contents
+                if raw.header.dwType == RIM_TYPEKEYBOARD and raw.keyboard.ExtraInformation != _SELF_INPUT_TAG:
+                    kb_msg = raw.keyboard.Message
+                    if kb_msg == WM_KEYDOWN or kb_msg == WM_SYSKEYDOWN:
+                        process_keystroke(raw.keyboard.VKey, raw.keyboard.MakeCode)
+            elif ret == 0xFFFFFFFF:
+                dw_size = wt.UINT(0)
+                user32.GetRawInputData(lparam, RID_INPUT, None, ctypes.byref(dw_size), _RAWINPUTHEADER_SIZE)
+                if dw_size.value >= _RAWINPUT_KEYBOARD_MIN_SIZE:
+                    buf = ctypes.create_string_buffer(dw_size.value)
+                    if user32.GetRawInputData(lparam, RID_INPUT, buf, ctypes.byref(dw_size), _RAWINPUTHEADER_SIZE) == dw_size.value:
+                        raw = ctypes.cast(buf, ctypes.POINTER(RAWINPUT)).contents
+                        if raw.header.dwType == RIM_TYPEKEYBOARD and raw.keyboard.ExtraInformation != _SELF_INPUT_TAG:
+                            kb_msg = raw.keyboard.Message
+                            if kb_msg == WM_KEYDOWN or kb_msg == WM_SYSKEYDOWN:
+                                process_keystroke(raw.keyboard.VKey, raw.keyboard.MakeCode)
 
         elif msg == WM_TRAYICON:
-            if lparam == WM_RBUTTONUP:
-                # Context menu with the app's only exit path. SetForegroundWindow is
-                # required for the menu to dismiss when the user clicks elsewhere.
+            # Under NOTIFYICON_VERSION_4, LOWORD(lparam) is the event (e.g. WM_CONTEXTMENU,
+            # WM_LBUTTONDBLCLK) and HIWORD(lparam) is the icon ID (_NOTIFY_ID). Under legacy
+            # versions, HIWORD(lparam) is 0 and right-click sends WM_RBUTTONUP.
+            event = lparam & 0xFFFF
+            open_menu = (
+                event == WM_CONTEXTMENU
+                if _tray_icon_version == NOTIFYICON_VERSION_4
+                else event == WM_RBUTTONUP
+            )
+            if open_menu:
+                # Context menu with the app's exit path. SetForegroundWindow + PostMessageW(WM_NULL)
+                # are required per MS KB Q135788 so the menu dismisses cleanly on outside clicks.
                 user32.SetForegroundWindow(hwnd)
                 hmenu = user32.CreatePopupMenu()
                 if hmenu:
@@ -2460,12 +2834,22 @@ def wnd_proc(hwnd, msg, wparam, lparam):
                     cmd = user32.TrackPopupMenu(hmenu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
                                                 pt.x, pt.y, 0, hwnd, None)
                     user32.DestroyMenu(hmenu)
+                    user32.PostMessageW(hwnd, WM_NULL, 0, 0)
                     if cmd == MENU_ID_EXIT:
                         log("Exit requested from tray menu")
                         user32.DestroyWindow(hwnd)  # WM_DESTROY -> PostQuitMessage
-            elif lparam == WM_LBUTTONDBLCLK:
-                log(f"Tray double-click (running: {provider}, {model})")
-                notify("SwiftSlate", f"Running — {provider} / {model}", NIIF_INFO)
+            elif event == WM_LBUTTONDBLCLK:
+                with _config_lock:
+                    cur_provider, cur_model = provider, model
+                log(f"Tray double-click (running: {cur_provider}, {cur_model})")
+                notify("SwiftSlate", f"Running — {cur_provider} / {cur_model}", NIIF_INFO)
+
+        elif _wm_taskbar_created and msg == _wm_taskbar_created:
+            # Explorer restarted: re-add the tray icon so it doesn't vanish for the rest of the session.
+            with _notify_lock:
+                _notify_icon_added = False
+                _tray_icon_version = 0
+            _ensure_notify_icon()
 
         elif msg == WM_DESTROY:
             user32.PostQuitMessage(0)
@@ -2493,9 +2877,19 @@ def acquire_singleton():
             _mutex_handle = None
         return False
 
+def _close_log_file():
+    global log_file
+    with _log_lock:
+        if log_file:
+            try:
+                log_file.close()
+            except OSError:
+                pass
+            log_file = None
+
 # --- Main ---
 def main():
-    global hwnd_main, cf_exclude, cf_no_history, cf_no_cloud, log_file
+    global hwnd_main, cf_exclude, cf_no_history, cf_no_cloud, log_file, _wm_taskbar_created
 
     # Only write debug.log when --debug is passed
     if debug_mode:
@@ -2509,17 +2903,18 @@ def main():
         if debug_mode:
             print("  Another SwiftSlate instance is already running.")
         # Can't use notify() here — no hwnd_main yet, and the other instance owns the tray icon
-        ctypes.windll.user32.MessageBoxW(None, "Another SwiftSlate instance is already running.", "SwiftSlate", 0x30)
+        user32.MessageBoxW(None, "Another SwiftSlate instance is already running.", "SwiftSlate", 0x30)
         return
 
     if not load_config():
         return
     _start_file_watcher()
 
-    # Register clipboard exclusion formats
+    # Register clipboard exclusion formats and Explorer restart message
     cf_exclude = user32.RegisterClipboardFormatW("ExcludeClipboardContentFromMonitorProcessing")
     cf_no_history = user32.RegisterClipboardFormatW("CanIncludeInClipboardHistory")
     cf_no_cloud = user32.RegisterClipboardFormatW("CanUploadToCloudClipboard")
+    _wm_taskbar_created = user32.RegisterWindowMessageW("TaskbarCreated")
     log("Clipboard formats registered")
 
     # Create window class
@@ -2541,7 +2936,7 @@ def main():
         # nothing happened, forever. MessageBoxW is used directly because the tray icon does
         # not exist yet at this point.
         log("Failed to register window class")
-        ctypes.windll.user32.MessageBoxW(
+        user32.MessageBoxW(
             None, "SwiftSlate could not start: failed to register its window class.", "SwiftSlate", 0x10)
         return
 
@@ -2554,7 +2949,7 @@ def main():
 
     if not hwnd_main:
         log("Failed to create window")
-        ctypes.windll.user32.MessageBoxW(
+        user32.MessageBoxW(
             None, "SwiftSlate could not start: failed to create its message window.", "SwiftSlate", 0x10)
         return
 
@@ -2567,12 +2962,15 @@ def main():
 
     if not user32.RegisterRawInputDevices(ctypes.byref(rid), 1, ctypes.sizeof(RAWINPUTDEVICE)):
         log("Failed to register Raw Input")
-        ctypes.windll.user32.MessageBoxW(
+        user32.MessageBoxW(
             None,
             "SwiftSlate could not start: keyboard input registration failed.\n\n"
             "Another program may already be capturing keyboard input. Close it and try again.",
             "SwiftSlate", 0x10)
         return
+
+    # Show the tray icon immediately at startup so right-click Exit and status are always accessible.
+    _ensure_notify_icon()
 
     log("Raw Input registered")
     log(f"SwiftSlate Desktop running ({provider}, {model})")
@@ -2589,14 +2987,13 @@ def main():
         user32.DispatchMessageW(ctypes.byref(msg))
 
     # Cleanup
+    _stop_file_watcher()
     _remove_notify_icon()
     log("Shutting down")
-    if log_file:
-        log_file.close()
+    _close_log_file()
 
 if __name__ == "__main__":
     try:
         main()
     finally:
-        if log_file:
-            log_file.close()
+        _close_log_file()
